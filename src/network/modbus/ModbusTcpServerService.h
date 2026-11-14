@@ -41,7 +41,7 @@ public:
     void setSensorMap(const QList<int> &sensorIds);
     void clearSensorMap();
     void setDiDoMap(const QHash<int,int> &diMap, const QHash<int,int> &doMap);
-    void updateValue(int sensorId, float value, bool isAlarm);
+    void updateValue(int sensorId, float value, quint16 statusCode);
     void updateDi(int sensorId, bool state);
     void updateDo(int sensorId, bool state);
     void setLoggerStatus(bool polling, bool rtuConnected);
@@ -49,6 +49,15 @@ public:
     // Vòng đời server do C++ quản lý, không điều khiển trực tiếp từ QML.
     void start(const QString &bind, int port, int unitId);
     void stop();
+
+    // TT10 status code values written to the sensor status register (HR+1).
+    // 0="00" đang đo, 1="01" hiệu chuẩn, 2="02" báo lỗi thiết bị,
+    // 3="03" maintenance, 0xFFFF = empty / stale (không có dữ liệu).
+    static constexpr quint16 kStatusOk     = 0;   // "00"
+    static constexpr quint16 kStatusCalib  = 1;   // "01"
+    static constexpr quint16 kStatusErr    = 2;   // "02"
+    static constexpr quint16 kStatusMaint  = 3;   // "03"
+    static constexpr quint16 kStatusEmpty  = 0xFFFF; // "" stale/no data
 
 signals:
     void stateChanged();
@@ -89,5 +98,4 @@ private:
     enum HrIdx { HR_VERSION=0, HR_STATUS=1, HR_TS_HI=2, HR_TS_LO=3,
                  HR_SENSOR_COUNT=4, HR_NDI=5, HR_NDO=6 };
     enum StatusFlag { FLAG_POLLING=1, FLAG_RTU=2, FLAG_ALARM=4 };
-    enum SensorFlag { SF_VALID=1, SF_ALARM=2, SF_STALE=4 };
 };

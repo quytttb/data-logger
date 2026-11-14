@@ -554,7 +554,7 @@ void MonitorController::onDataReady(QVariantMap payload) {
         m_dbWorker->enqueue(payload); // enqueue is mutex-protected, safe to call directly
 
     if (m_mbtcp) {
-        m_mbtcp->updateValue(sensorId, float(value), isAlarm);
+        m_mbtcp->updateValue(sensorId, float(value), isAlarm ? ModbusTcpServerService::kStatusErr : ModbusTcpServerService::kStatusOk);
         for (const auto &diV : rawDi) {
             auto di = diV.toMap();
             if (!di.value("state").isNull())

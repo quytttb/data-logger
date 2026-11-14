@@ -115,7 +115,7 @@ void ModbusTcpServerService::setDiDoMap(const QHash<int,int> &diMap, const QHash
     }
 }
 
-void ModbusTcpServerService::updateValue(int sensorId, float value, bool isAlarm) {
+void ModbusTcpServerService::updateValue(int sensorId, float value, quint16 statusCode) {
     QMutexLocker lock(&m_mutex);
     auto it = m_sensorSlots.find(sensorId);
     if (it == m_sensorSlots.end() || !m_server) return;
@@ -127,8 +127,8 @@ void ModbusTcpServerService::updateValue(int sensorId, float value, bool isAlarm
     quint16 tsHi, tsLo;
     packU32(ts, tsHi, tsLo);
 
-    quint16 flags = SF_VALID | (isAlarm ? SF_ALARM : 0);
-    m_server->setData(QModbusDataUnit::HoldingRegisters, base + 1, flags);
+    // TT10 status code (Thông tư 10/2021 Bảng 35) replaces legacy valid/alarm/stale flags.
+    m_server->setData(QModbusDataUnit::HoldingRegisters, base + 1, statusCode);
     m_server->setData(QModbusDataUnit::HoldingRegisters, base + 2, hi);
     m_server->setData(QModbusDataUnit::HoldingRegisters, base + 3, lo);
     m_server->setData(QModbusDataUnit::HoldingRegisters, HR_TS_HI, tsHi);
@@ -164,12 +164,10 @@ void ModbusTcpServerService::setLoggerStatus(bool polling, bool rtuConnected) {
     if (rtuConnected) flags |= FLAG_RTU;
     m_server->setData(QModbusDataUnit::HoldingRegisters, HR_STATUS, flags);
     if (!polling) {
-        // Mark all sensors stale
+        // Mark all sensors empty/stale (TT10: 0xFFFF = no data) when not polling
         for (auto slot : std::as_const(m_sensorSlots)) {
             int addr = kSensorBase + slot * kSensorStride + 1;
-            quint16 f = 0;
-            m_server->data(QModbusDataUnit::HoldingRegisters, addr, &f);
-            m_server->setData(QModbusDataUnit::HoldingRegisters, addr, f | SF_STALE);
+            m_server->setData(QModbusDataUnit::HoldingRegisters, addr, kStatusEmpty);
         }
     }
 }
@@ -180,7 +178,7 @@ void ModbusTcpServerService::refreshAnyAlarmBit() {
     for (auto slot : std::as_const(m_sensorSlots)) {
         quint16 f = 0;
         m_server->data(QModbusDataUnit::HoldingRegisters, kSensorBase + slot * kSensorStride + 1, &f);
-        if (f & SF_ALARM) { anyAlarm = true; break; }
+        if (f == kStatusErr) { anyAlarm = true; break; }
     }
     quint16 cur = 0;
     m_server->data(QModbusDataUnit::HoldingRegisters, HR_STATUS, &cur);
