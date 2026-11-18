@@ -92,6 +92,7 @@ Rectangle {
 
                 required property string name
                 required property string status
+                required property string statusLabel
                 required property string value
                 required property string rawValue
                 required property string unit
@@ -106,12 +107,16 @@ Rectangle {
                 readonly property bool isAnalog: card.sensorType === "ANALOG"
                 readonly property bool isDI: card.sensorType === "DI"
                 readonly property bool isDO: card.sensorType === "DO"
+                readonly property bool digitalKnown: card.value === "0" || card.value === "1"
                 // Guard: diStates có thể rỗng/undefined trong lúc model khởi tạo — tránh TypeError
                 readonly property var topStatus: card.diStates && card.diStates.length > 0 ? card.diStates[0] : null
                 readonly property bool hasStatus: topStatus !== null
                 // C++ trả color dạng string ("#...") — ép qua property typed color
                 // để withAlpha() đọc được .r/.g/.b (truyền string trực tiếp sẽ lỗi).
-                readonly property color statusColor: card.hasStatus ? card.topStatus.color : AppColors.outlineVariant
+                readonly property color statusColor: card.status === "00" ? AppColors.success
+                    : card.status === "02" ? AppColors.error
+                    : (card.status === "01" || card.status === "03") ? AppColors.warning
+                    : AppColors.outlineVariant
 
                 Rectangle {
                     id: cardBg
@@ -194,7 +199,7 @@ Rectangle {
                                 anchors.centerIn: parent
                                 text: card.value
                                 color: card.isAlarm ? AppColors.error
-                                     : (card.status === "ERR" ? AppColors.error : AppColors.primaryText)
+                                     : (card.status === "02" ? AppColors.error : AppColors.primaryText)
                                 font.pixelSize: monitorRoot.fsValueGrid
                                 font.family: AppTypography.monoFamily
                                 font.weight: Font.DemiBold
@@ -212,13 +217,15 @@ Rectangle {
                                     border.width: 3
                                     Text {
                                         anchors.centerIn: parent
-                                        text: card.value === "1" ? qsTr("ON") : qsTr("OFF")
+                                        text: !card.digitalKnown ? qsTr("—")
+                                             : (card.value === "1" ? qsTr("ON") : qsTr("OFF"))
                                         color: AppColors.onPrimary; font.pixelSize: 24; font.bold: true
                                     }
                                 }
                                 Text {
                                     anchors.horizontalCenter: parent.horizontalCenter
-                                    text: card.value === "1" ? qsTr("INPUT ON") : qsTr("INPUT OFF")
+                                    text: !card.digitalKnown ? qsTr("INPUT UNKNOWN")
+                                         : (card.value === "1" ? qsTr("INPUT ON") : qsTr("INPUT OFF"))
                                     color: card.value === "1" ? IoColors.diActive : AppColors.onSurfaceVariant
                                     font.pixelSize: 22; font.bold: true
                                 }
@@ -236,13 +243,15 @@ Rectangle {
                                     border.width: 3
                                     Text {
                                         anchors.centerIn: parent
-                                        text: card.value === "1" ? qsTr("ON") : qsTr("OFF")
+                                        text: !card.digitalKnown ? qsTr("—")
+                                             : (card.value === "1" ? qsTr("ON") : qsTr("OFF"))
                                         color: AppColors.onPrimary; font.pixelSize: 24; font.bold: true
                                     }
                                 }
                                 Text {
                                     anchors.horizontalCenter: parent.horizontalCenter
-                                    text: card.value === "1" ? qsTr("RELAY ON") : qsTr("RELAY OFF")
+                                    text: !card.digitalKnown ? qsTr("RELAY UNKNOWN")
+                                         : (card.value === "1" ? qsTr("RELAY ON") : qsTr("RELAY OFF"))
                                     color: card.value === "1" ? IoColors.doActive : AppColors.onSurfaceVariant
                                     font.pixelSize: 22; font.bold: true
                                 }
@@ -257,8 +266,8 @@ Rectangle {
                             // Status badge: nền mờ dịu, không viền (giống style list) —
                             // badge DO trigger (MAX/MIN) giữ nguyên bên dưới.
                             Rectangle {
-                                visible: card.isAnalog && card.hasStatus
-                                color: card.hasStatus ? AppColors.withAlpha(card.topStatus.color, 0.12) : "transparent"
+                                visible: card.isAnalog
+                                color: AppColors.withAlpha(card.statusColor, 0.12)
                                 border.width: 0
                                 radius: AppTheme.radiusTiny
                                 implicitWidth: statusText.implicitWidth + 10
@@ -266,8 +275,8 @@ Rectangle {
                                 Text {
                                     id: statusText
                                     anchors.centerIn: parent
-                                    text: card.hasStatus ? card.topStatus.label : ""
-                                    color: card.hasStatus ? card.topStatus.color : "transparent"
+                                    text: card.statusLabel
+                                    color: card.statusColor
                                     font.pixelSize: monitorRoot.fsBadge
                                     font.bold: true
                                 }
@@ -344,17 +353,24 @@ Rectangle {
                 required property bool isAlarm
                 required property string alarmType
                 required property var diStates
+                required property string statusCode
+                required property string statusLabel
 
                 readonly property bool isAnalog: monCell.sensorType === "ANALOG"
                 readonly property bool isDI: monCell.sensorType === "DI"
                 readonly property bool isDO: monCell.sensorType === "DO"
                 readonly property bool isOn: monCell.value === "1"
+                readonly property bool digitalKnown: monCell.value === "0" || monCell.value === "1"
                 // Guard: diStates có thể rỗng/undefined lúc model khởi tạo
                 readonly property var topStatus: monCell.diStates && monCell.diStates.length > 0 ? monCell.diStates[0] : null
                 readonly property bool hasStatus: monCell.topStatus !== null
                 readonly property color stateColor: {
-                    if (monCell.isAnalog && monCell.hasStatus)
-                        return monCell.topStatus.color
+                    if (monCell.isAnalog) {
+                        if (monCell.statusCode === "00") return AppColors.success
+                        if (monCell.statusCode === "02") return AppColors.error
+                        if (monCell.statusCode === "01" || monCell.statusCode === "03") return AppColors.warning
+                        return AppColors.outlineVariant
+                    }
                     if (monCell.isDI && monCell.isOn)
                         return IoColors.diActive
                     if (monCell.isDO && monCell.isOn)
@@ -421,7 +437,8 @@ Rectangle {
                     anchors.leftMargin: 8
                     anchors.rightMargin: 8
                     anchors.verticalCenter: parent.verticalCenter
-                    text: monCell.isAnalog ? monCell.value : (monCell.isOn ? qsTr("ON") : qsTr("OFF"))
+                    text: monCell.isAnalog ? monCell.value
+                        : (!monCell.digitalKnown ? qsTr("—") : (monCell.isOn ? qsTr("ON") : qsTr("OFF")))
                     color: monCell.isAlarm ? AppColors.error : AppColors.primaryText
                     font.family: monCell.isAnalog ? AppTypography.monoFamily : AppTypography.titleSmall.family
                     font.pixelSize: monitorRoot.fsValueList
@@ -460,8 +477,10 @@ Rectangle {
                             id: statusLabel
                             anchors.centerIn: parent
                             width: parent.width - 8
-                            text: (monCell.isAnalog && monCell.hasStatus) ? monCell.topStatus.label
-                                : ((monCell.isDI || monCell.isDO) ? (monCell.isOn ? qsTr("Active") : qsTr("Inactive")) : qsTr("No status"))
+                            text: monCell.isAnalog ? monCell.statusLabel
+                                : ((monCell.isDI || monCell.isDO)
+                                   ? (!monCell.digitalKnown ? qsTr("Unknown") : (monCell.isOn ? qsTr("Active") : qsTr("Inactive")))
+                                   : qsTr("No status"))
                             color: monCell.isAlarm ? AppColors.onPrimary : monCell.stateColor
                             font.pixelSize: monitorRoot.fsBadge
                             font.bold: true

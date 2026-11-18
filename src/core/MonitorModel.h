@@ -21,6 +21,7 @@ public:
         DiStatesRole, SensorTypeRole,
         ParameterCodeRole, DisplayNameRole,
         SensorSymbolRole = ParameterCodeRole,
+        StatusLabelRole = DisplayNameRole + 1,
     };
 
     explicit MonitorModel(QObject *parent);
@@ -35,7 +36,8 @@ public:
     void updateValue(int sensorId, double value, double rawValue,
                      const QString &recordedAt, bool isAlarm = false,
                      const QString &alarmType = {},
-                     const QVariantList &diStates = {});
+                     const QVariantList &diStates = {},
+                     const QString &statusCode = {});
     void setSensorStatus(int sensorId, const QString &status);
     void setAllStatus(const QString &status);
 
@@ -49,7 +51,7 @@ private:
         QString name, unit, sensorType;
         QString sensorSymbol;
         QString value = "---", rawValue = "---";
-        QString status = "WAIT", lastUpdate;
+        QString status, lastUpdate;
         bool    isAlarm = false;
         QString alarmType;
         QVariantList diStates;

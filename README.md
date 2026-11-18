@@ -106,17 +106,24 @@ Cảm biến ──(Modbus RTU / RS-485)──▶ Data Logger (Master + TCP Slav
 
 Bật trong **Settings → Connection → Modbus TCP Server** (Enable, Bind, Port, Unit ID).
 
-**Register map v1** — Holding Registers, Big-endian ABCD:
+**Register map v2** — Holding Registers, Big-endian ABCD:
 
 | Địa chỉ HR | Nội dung |
 |------------|----------|
-| `0` | Map version (= 1) |
+| `0` | Map version (= 2) |
 | `1` | Logger status flags — bit0 polling, bit1 RTU connected, bit2 any alarm |
 | `2..3` | Unix timestamp lần cập nhật cuối (uint32) |
 | `4` | Sensor count đang map |
+| `7` | Nhãn trạng thái tùy biến `03` (`0` = Maintenance) |
 | `10 + i*8 + 0` | sensor_id (uint16) |
 | `10 + i*8 + 1` | Per-sensor flags — bit0 valid, bit1 alarm, bit2 stale |
 | `10 + i*8 + 2..3` | Giá trị (float32, ABCD) |
+| `10 + i*8 + 4` | Mã TT10 0–3; `0xFFFF` nếu không biết |
+
+Cờ chất lượng ở `+1` độc lập với mã TT10 ở `+4`; cảnh báo vượt ngưỡng
+không tự đổi trạng thái thành `02`. Central mới đọc cả v1 và v2; Central cũ
+chỉ đọc v1 sẽ từ chối map v2. Chi tiết:
+`central_logger/docs/contracts/modbus-map-v2.md`.
 
 **Cổng mặc định**: `5020`. Để dùng cổng 502 chuẩn Modbus:
 

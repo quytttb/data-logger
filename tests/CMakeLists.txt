@@ -1,5 +1,10 @@
 find_package(Qt6 ${QT_MIN_VERSION} REQUIRED COMPONENTS Core Sql SerialBus Test Network)
 
+add_executable(modbus_tcp_status_test modbus_tcp_status_test.cpp)
+target_include_directories(modbus_tcp_status_test PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(modbus_tcp_status_test PRIVATE Qt6::Core Qt6::Network Qt6::SerialBus Qt6::Test datalogger_network)
+add_test(NAME modbus_tcp_status_test COMMAND modbus_tcp_status_test)
+
 add_executable(tt10_test tt10_test.cpp)
 target_include_directories(tt10_test PRIVATE
     ${CMAKE_SOURCE_DIR}/src

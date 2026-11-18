@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Modbus TCP map v2: truyền mã TT10 riêng với cờ valid/alarm/stale;
+  dùng status từ payload, không biến cảnh báo ngưỡng thành lỗi thiết bị.
+  Central chỉ hỗ trợ v1 sẽ không đọc được map mới.
+- Monitor hiển thị tên trạng thái TT10 bằng tiếng Anh; ngưỡng vẫn là cảnh
+  báo riêng. Khi mất kết nối, ẩn giá trị cũ và hiển thị Unknown.
 - Mở rộng vùng chạm các tab icon trong Settings; đưa Show DI/DO lên cùng hàng với nhãn Monitor layout.
 
 ### Tài khoản, audit và hiệu chuẩn đa điểm

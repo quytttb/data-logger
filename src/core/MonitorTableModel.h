@@ -32,6 +32,8 @@ public:
         AlarmTypeRole,
         DiStatesRole,
         SensorIdRole,
+        StatusCodeRole,
+        StatusLabelRole,
     };
 
     explicit MonitorTableModel(QObject *parent = nullptr);

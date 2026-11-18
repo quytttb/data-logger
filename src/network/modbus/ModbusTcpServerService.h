@@ -41,7 +41,7 @@ public:
     void setSensorMap(const QList<int> &sensorIds);
     void clearSensorMap();
     void setDiDoMap(const QHash<int,int> &diMap, const QHash<int,int> &doMap);
-    void updateValue(int sensorId, float value, quint16 statusCode);
+    void updateValue(int sensorId, float value, quint16 statusCode, bool alarm = false);
     void updateDi(int sensorId, bool state);
     void updateDo(int sensorId, bool state);
     void setLoggerStatus(bool polling, bool rtuConnected);
@@ -50,7 +50,7 @@ public:
     void start(const QString &bind, int port, int unitId);
     void stop();
 
-    // TT10 status code values written to the sensor status register (HR+1).
+    // TT10 status code values written to the v2 sensor status register (HR+4).
     // 0="00" đang đo, 1="01" hiệu chuẩn, 2="02" báo lỗi thiết bị,
     // 3="03" maintenance, 0xFFFF = empty / stale (không có dữ liệu).
     static constexpr quint16 kStatusOk     = 0;   // "00"
@@ -58,6 +58,10 @@ public:
     static constexpr quint16 kStatusErr    = 2;   // "02"
     static constexpr quint16 kStatusMaint  = 3;   // "03"
     static constexpr quint16 kStatusEmpty  = 0xFFFF; // "" stale/no data
+    static constexpr quint16 kMapVersion = 2;
+    static constexpr quint16 kQualityValid = 0x01;
+    static constexpr quint16 kQualityAlarm = 0x02;
+    static constexpr quint16 kQualityStale = 0x04;
 
 signals:
     void stateChanged();

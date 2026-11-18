@@ -22,7 +22,32 @@ private slots:
     void headersAndMirror();
     void digitalFilter();
     void liveUpdate();
+    void tt10StatusIsIndependentOfThresholdAlarm();
 };
+
+void MonitorTableModelTest::tt10StatusIsIndependentOfThresholdAlarm()
+{
+    MonitorModel source(nullptr);
+    source.loadSensors({sensorMap(1, QStringLiteral("T1"), QStringLiteral("ANALOG"))});
+    MonitorTableModel table;
+    table.setSourceModel(&source);
+    const QStringList codes{QStringLiteral("00"), QStringLiteral("01"),
+                            QStringLiteral("02"), QStringLiteral("03")};
+    const QStringList labels{QStringLiteral("Measuring"), QStringLiteral("Calibrating"),
+                             QStringLiteral("Error"), QStringLiteral("Maintenance")};
+    for (int i = 0; i < codes.size(); ++i) {
+        source.updateValue(1, 25.5, 2550, QStringLiteral("2026-09-21T10:00:00"),
+                           true, QStringLiteral("max"), {}, codes[i]);
+        QCOMPARE(table.data(table.index(0, 0), MonitorTableModel::StatusCodeRole).toString(), codes[i]);
+        QCOMPARE(table.data(table.index(0, 0), MonitorTableModel::StatusLabelRole).toString(), labels[i]);
+        QVERIFY(table.data(table.index(0, 0), MonitorTableModel::IsAlarmRole).toBool());
+    }
+    source.setAllStatus({});
+    QCOMPARE(table.data(table.index(0, 0), MonitorTableModel::StatusLabelRole).toString(),
+             QStringLiteral("Unknown"));
+    QCOMPARE(table.data(table.index(0, 0), MonitorTableModel::ValueRole).toString(),
+             QStringLiteral("---"));
+}
 
 void MonitorTableModelTest::headersAndMirror()
 {

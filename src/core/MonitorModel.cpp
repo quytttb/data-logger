@@ -3,6 +3,18 @@
 #include <QQmlEngine>
 #include "tt10/SensorSymbols.h"
 
+namespace {
+QString statusLabel(const QString &code)
+{
+    if (code == QLatin1String("00")) return QStringLiteral("Measuring");
+    if (code == QLatin1String("01")) return QStringLiteral("Calibrating");
+    if (code == QLatin1String("02")) return QStringLiteral("Error");
+    if (code == QLatin1String("03")) return QStringLiteral("Maintenance");
+    if (code == QLatin1String("ON") || code == QLatin1String("OFF")) return code;
+    return QStringLiteral("Unknown");
+}
+}
+
 IMPLEMENT_QML_SINGLETON(MonitorModel)
 
 MonitorModel::MonitorModel(QObject *parent) : QAbstractListModel(parent) {}
@@ -24,6 +36,7 @@ QHash<int, QByteArray> MonitorModel::roleNames() const {
         {SensorTypeRole,"sensorType"},
         {SensorSymbolRole, "sensorSymbol"},
         {DisplayNameRole,   "displayName"},
+        {StatusLabelRole,   "statusLabel"},
     };
 }
 
@@ -44,6 +57,7 @@ QVariant MonitorModel::data(const QModelIndex &index, int role) const {
     case SensorTypeRole: return it.sensorType;
     case SensorSymbolRole: return it.sensorSymbol;
     case DisplayNameRole:   return SensorSymbols::displayLabel(it.sensorSymbol, it.name);
+    case StatusLabelRole:   return statusLabel(it.status);
     default:             return {};
     }
 }
@@ -70,7 +84,8 @@ void MonitorModel::loadSensors(const QList<QVariantMap> &sensors) {
 
 void MonitorModel::updateValue(int sensorId, double value, double rawValue,
                                 const QString &recordedAt, bool isAlarm,
-                                const QString &alarmType, const QVariantList &diStates) {
+                                const QString &alarmType, const QVariantList &diStates,
+                                const QString &statusCode) {
     auto rowIt = m_idToRow.find(sensorId);
     if (rowIt == m_idToRow.end()) return;
     int row = rowIt.value();
@@ -91,12 +106,12 @@ void MonitorModel::updateValue(int sensorId, double value, double rawValue,
         it.rawValue = (static_cast<double>(rawAsInt) == rawValue)
                           ? QString::number(rawAsInt)
                           : QString::number(rawValue, 'g', 7);
-        it.status   = isAlarm ? "ALARM" : "OK";
+        it.status   = statusCode;
         it.isAlarm  = isAlarm;
         it.alarmType= alarmType;
     }
 
-    if (!diStates.isEmpty()) it.diStates = diStates;
+    it.diStates = diStates;
 
     // Parse time component
     QDateTime dt = QDateTime::fromString(recordedAt, Qt::ISODate);
@@ -112,11 +127,19 @@ void MonitorModel::setSensorStatus(int sensorId, const QString &status) {
     int row = rowIt.value();
     m_items[row].status = status;
     auto idx = index(row, 0);
-    emit dataChanged(idx, idx, {StatusRole});
+    emit dataChanged(idx, idx, {StatusRole, StatusLabelRole});
 }
 
 void MonitorModel::setAllStatus(const QString &status) {
     if (m_items.isEmpty()) return;
-    for (auto &it : m_items) it.status = status;
-    emit dataChanged(index(0, 0), index(m_items.size() - 1, 0), {StatusRole});
+    for (auto &it : m_items) {
+        it.status = status;
+        if (status.isEmpty()) {
+            it.value = QStringLiteral("---");
+            it.rawValue = QStringLiteral("---");
+            it.isAlarm = false;
+            it.alarmType.clear();
+        }
+    }
+    emit dataChanged(index(0, 0), index(m_items.size() - 1, 0), {});
 }
