@@ -9,7 +9,6 @@
 #include <QEvent>
 #include <QCoreApplication>
 #include <QtConcurrent/QtConcurrentRun>
-#include <QtDebug>
 
 IMPLEMENT_QML_SINGLETON(AuthService)
 
@@ -61,46 +60,14 @@ void writeAuthAudit(QSqlDatabase &db, const AuditTrail::Actor &actor, const QStr
     AuditTrail::append(db, entry);
 }
 
-// Chạy thay đổi dữ liệu + ghi audit trong CÙNG transaction. Trả false nếu thay
-// đổi hoặc audit lỗi — khi đó toàn bộ rollback để không bao giờ báo thành công
-// mà thiếu dấu vết.
-bool runWithAudit(QSqlDatabase &db, const std::function<bool(AuditLogEntry &)> &body)
-{
-    if (!db.transaction())
-        return false;
-
-    AuditLogEntry audit;
-    if (!body(audit) || !AuditTrail::append(db, audit)) {
-        db.rollback();
-        return false;
-    }
-    if (!db.commit()) {
-        db.rollback();
-        return false;
-    }
-    return true;
-}
-
-AuditLogEntry deniedEntry(const QString &action, const QString &entity, const QString &reason)
-{
-    return AuditTrail::entry(AuditTrail::localActor(), action, entity, QString(),
-                             AuditResult::Denied,
-                             AuditTrail::snapshot({{QStringLiteral("reason"), reason}}));
-}
-
-// Bị từ chối quyền, chưa có connection: tự mở và ghi ngay.
-void auditDenied(const QString &action, const QString &entity, const QString &reason)
-{
-    AuditLogEntry entry = deniedEntry(action, entity, reason);
-    AuditTrail::appendStandalone(entry);
-}
-
 // Bị từ chối quyền trong lúc caller đang giữ connection: dùng chung connection,
 // không mở lồng (xem ghi chú ở writeAuthAudit).
 void auditDenied(QSqlDatabase &db, const QString &action, const QString &entity,
                  const QString &reason)
 {
-    AuditLogEntry entry = deniedEntry(action, entity, reason);
+    AuditLogEntry entry = AuditTrail::entry(AuditTrail::localActor(), action, entity, QString(),
+                                            AuditResult::Denied,
+                                            AuditTrail::snapshot({{QStringLiteral("reason"), reason}}));
     AuditTrail::append(db, entry);
 }
 
@@ -145,11 +112,6 @@ QString AuthService::validatePassword(const QString &username, const QString &pa
     if (!name.isEmpty() && password.compare(name, Qt::CaseInsensitive) == 0)
         return QStringLiteral("Password must not be the same as the username.");
     return {};
-}
-
-QString AuthService::passwordPolicyError(const QString &username, const QString &password) const
-{
-    return validatePassword(username, password);
 }
 
 bool AuthService::can(Permission permission) const
@@ -337,8 +299,7 @@ void AuthService::finishTask(const TaskResult &result)
     setBusy(false);
 
     if (!result.ok) {
-        emit messageSent(result.errorTitle.isEmpty()
-                             ? QStringLiteral("Error") : result.errorTitle,
+        emit messageSent(QStringLiteral("Error"),
                          result.error.isEmpty()
                              ? QStringLiteral("Operation failed.") : result.error);
         return;
@@ -583,7 +544,7 @@ void AuthService::createFirstAdmin(const QString &username, const QString &displ
             return result;
         }
 
-        const bool ok = runWithAudit(db.get(), [&](AuditLogEntry &audit) {
+        const bool ok = AuditTrail::runWithAudit(db.get(), [&](QSqlDatabase &sql) {
             if (!dao.insert(admin))
                 return false;
             AuditTrail::Actor actor;
@@ -591,13 +552,13 @@ void AuthService::createFirstAdmin(const QString &username, const QString &displ
             actor.userId = admin.id;
             actor.username = admin.username;
             actor.displayName = admin.displayName;
-            audit = AuditTrail::entry(
+            AuditLogEntry audit = AuditTrail::entry(
                 actor, QStringLiteral("user.create"), QStringLiteral("user"),
                 QString::number(admin.id), AuditResult::Ok,
                 AuditTrail::snapshot({{QStringLiteral("username"), admin.username},
                                       {QStringLiteral("role"), QStringLiteral("admin")},
                                       {QStringLiteral("bootstrap"), true}}));
-            return true;
+            return AuditTrail::append(sql, audit);
         });
         if (!ok) {
             result.error = QStringLiteral("Could not create the administrator account.");
@@ -655,12 +616,12 @@ void AuthService::changePassword(const QString &oldPassword, const QString &newP
             return result;
         }
 
-        const bool ok = runWithAudit(db.get(), [&](AuditLogEntry &audit) {
+        const bool ok = AuditTrail::runWithAudit(db.get(), [&](QSqlDatabase &sql) {
             if (!dao.updatePasswordHash(user->id, hash, false))
                 return false;
-            audit = AuditTrail::entry(actor, QStringLiteral("auth.password.change"),
-                                      QStringLiteral("user"), entityId, AuditResult::Ok);
-            return true;
+            AuditLogEntry audit = AuditTrail::entry(actor, QStringLiteral("auth.password.change"),
+                                                    QStringLiteral("user"), entityId, AuditResult::Ok);
+            return AuditTrail::append(sql, audit);
         });
         if (!ok) {
             result.error = QStringLiteral("Could not change the password.");
@@ -677,9 +638,8 @@ void AuthService::createUser(const QString &username, const QString &displayName
                              const QString &role, const QString &password,
                              const QString &confirm)
 {
-    if (!authorize(Permission::ManageUsers)) {
-        auditDenied(QStringLiteral("user.create"), QStringLiteral("user"),
-                    QStringLiteral("missing_permission"));
+    if (!AuditTrail::checkOrRecordDenied(Permission::ManageUsers, QStringLiteral("user.create"),
+                                         QStringLiteral("user"), QStringLiteral("missing_permission"))) {
         emit messageSent(QStringLiteral("Permission denied"),
                          QStringLiteral("Only administrators can manage accounts."));
         return;
@@ -710,7 +670,7 @@ void AuthService::createUser(const QString &username, const QString &displayName
 
         ScopedDbConnection db;
         UserAccountDao dao(db);
-        if (dao.findByUsername(name).has_value()) {
+        if (dao.usernameExists(name)) {
             result.error = QStringLiteral("That username is already taken.");
             return result;
         }
@@ -728,17 +688,17 @@ void AuthService::createUser(const QString &username, const QString &displayName
             return result;
         }
 
-        const bool ok = runWithAudit(db.get(), [&](AuditLogEntry &audit) {
+        const bool ok = AuditTrail::runWithAudit(db.get(), [&](QSqlDatabase &sql) {
             if (!dao.insert(user))
                 return false;
-            audit = AuditTrail::entry(
+            AuditLogEntry audit = AuditTrail::entry(
                 actor, QStringLiteral("user.create"), QStringLiteral("user"),
                 QString::number(user.id), AuditResult::Ok,
                 AuditTrail::snapshot({{QStringLiteral("username"), user.username},
                                       {QStringLiteral("displayName"), user.displayName},
                                       {QStringLiteral("role"), userRoleToString(user.role)},
                                       {QStringLiteral("mustChangePassword"), true}}));
-            return true;
+            return AuditTrail::append(sql, audit);
         });
         if (!ok) {
             result.error = QStringLiteral("Could not create the account.");
@@ -754,9 +714,10 @@ void AuthService::createUser(const QString &username, const QString &displayName
 
 void AuthService::resetPassword(int userId, const QString &newPassword, const QString &confirm)
 {
-    if (!authorize(Permission::ManageUsers)) {
-        auditDenied(QStringLiteral("user.reset_password"), QStringLiteral("user"),
-                    QStringLiteral("missing_permission"));
+    if (!AuditTrail::checkOrRecordDenied(Permission::ManageUsers,
+                                         QStringLiteral("user.reset_password"),
+                                         QStringLiteral("user"),
+                                         QStringLiteral("missing_permission"))) {
         emit messageSent(QStringLiteral("Permission denied"),
                          QStringLiteral("Only administrators can reset passwords."));
         return;
@@ -796,14 +757,14 @@ void AuthService::resetPassword(int userId, const QString &newPassword, const QS
         }
 
         const QString entityId = QString::number(userId);
-        const bool ok = runWithAudit(db.get(), [&](AuditLogEntry &audit) {
+        const bool ok = AuditTrail::runWithAudit(db.get(), [&](QSqlDatabase &sql) {
             if (!dao.updatePasswordHash(userId, hash, true))
                 return false;
-            audit = AuditTrail::entry(
+            AuditLogEntry audit = AuditTrail::entry(
                 actor, QStringLiteral("user.reset_password"), QStringLiteral("user"),
                 entityId, AuditResult::Ok,
                 AuditTrail::snapshot({{QStringLiteral("mustChangePassword"), true}}));
-            return true;
+            return AuditTrail::append(sql, audit);
         });
         if (!ok) {
             result.error = QStringLiteral("Could not reset the password.");
@@ -816,131 +777,12 @@ void AuthService::resetPassword(int userId, const QString &newPassword, const QS
     });
 }
 
-bool AuthService::setUserActive(int userId, bool active)
-{
-    if (!authorize(Permission::ManageUsers)) {
-        auditDenied(QStringLiteral("user.update"), QStringLiteral("user"),
-                    QStringLiteral("missing_permission"));
-        emit messageSent(QStringLiteral("Permission denied"),
-                         QStringLiteral("Only administrators can manage accounts."));
-        return false;
-    }
-    if (userId == m_currentUser.id && !active) {
-        auditDenied(QStringLiteral("user.disable"), QStringLiteral("user"),
-                    QStringLiteral("self"));
-        emit messageSent(QStringLiteral("Accounts"),
-                         QStringLiteral("You cannot disable your own account."));
-        return false;
-    }
-
-    ScopedDbConnection db;
-    UserAccountDao dao(db);
-    auto target = dao.findById(userId);
-    if (!target) {
-        emit messageSent(QStringLiteral("Accounts"), QStringLiteral("Account not found."));
-        return false;
-    }
-    if (!active && target->role == UserRole::Admin && target->active
-        && dao.countActiveAdmins() <= 1) {
-        auditDenied(db.get(), QStringLiteral("user.disable"), QStringLiteral("user"),
-                    QStringLiteral("last_admin"));
-        emit messageSent(QStringLiteral("Accounts"),
-                         QStringLiteral("Cannot disable the last administrator."));
-        return false;
-    }
-
-    const QString action = active ? QStringLiteral("user.enable")
-                                  : QStringLiteral("user.disable");
-    const QString entityId = QString::number(userId);
-    const QString username = target->username;
-    const bool ok = runWithAudit(db.get(), [&](AuditLogEntry &audit) {
-        if (!dao.setActive(userId, active))
-            return false;
-        audit = AuditTrail::entry(
-            AuditTrail::localActor(), action, QStringLiteral("user"), entityId,
-            AuditResult::Ok,
-            AuditTrail::snapshot({{QStringLiteral("username"), username},
-                                  {QStringLiteral("active"), active}}));
-        return true;
-    });
-    if (!ok) {
-        emit messageSent(QStringLiteral("Accounts"),
-                         QStringLiteral("Could not update the account."));
-        return false;
-    }
-
-    emit usersChanged();
-    return true;
-}
-
-bool AuthService::setUserRole(int userId, const QString &role)
-{
-    if (!authorize(Permission::ManageUsers)) {
-        auditDenied(QStringLiteral("user.role_change"), QStringLiteral("user"),
-                    QStringLiteral("missing_permission"));
-        emit messageSent(QStringLiteral("Permission denied"),
-                         QStringLiteral("Only administrators can manage accounts."));
-        return false;
-    }
-    if (!isKnownUserRole(role)) {
-        emit messageSent(QStringLiteral("Accounts"), QStringLiteral("Invalid role."));
-        return false;
-    }
-    if (userId == m_currentUser.id) {
-        auditDenied(QStringLiteral("user.role_change"), QStringLiteral("user"),
-                    QStringLiteral("self"));
-        emit messageSent(QStringLiteral("Accounts"),
-                         QStringLiteral("You cannot change your own role."));
-        return false;
-    }
-
-    const UserRole newRole = userRoleFromString(role);
-    ScopedDbConnection db;
-    UserAccountDao dao(db);
-    auto target = dao.findById(userId);
-    if (!target) {
-        emit messageSent(QStringLiteral("Accounts"), QStringLiteral("Account not found."));
-        return false;
-    }
-    if (target->role == UserRole::Admin && target->active && newRole != UserRole::Admin
-        && dao.countActiveAdmins() <= 1) {
-        auditDenied(db.get(), QStringLiteral("user.role_change"), QStringLiteral("user"),
-                    QStringLiteral("last_admin"));
-        emit messageSent(QStringLiteral("Accounts"),
-                         QStringLiteral("Cannot demote the last administrator."));
-        return false;
-    }
-
-    const QString previousRole = userRoleToString(target->role);
-    const QString username = target->username;
-    const QString entityId = QString::number(userId);
-    const bool ok = runWithAudit(db.get(), [&](AuditLogEntry &audit) {
-        if (!dao.setRole(userId, newRole))
-            return false;
-        QJsonObject detail = AuditTrail::changes(
-            {{QStringLiteral("role"), previousRole, userRoleToString(newRole)}});
-        detail.insert(QStringLiteral("username"), username);
-        audit = AuditTrail::entry(AuditTrail::localActor(),
-                                  QStringLiteral("user.role_change"),
-                                  QStringLiteral("user"), entityId, AuditResult::Ok, detail);
-        return true;
-    });
-    if (!ok) {
-        emit messageSent(QStringLiteral("Accounts"),
-                         QStringLiteral("Could not update the role."));
-        return false;
-    }
-
-    emit usersChanged();
-    return true;
-}
-
 bool AuthService::updateUser(int userId, const QString &displayName,
                              const QString &role, bool active)
 {
-    if (!authorize(Permission::ManageUsers)) {
-        auditDenied(QStringLiteral("user.update"), QStringLiteral("user"),
-                    QStringLiteral("missing_permission"));
+    if (!AuditTrail::checkOrRecordDenied(Permission::ManageUsers, QStringLiteral("user.update"),
+                                         QStringLiteral("user"),
+                                         QStringLiteral("missing_permission"))) {
         emit messageSent(QStringLiteral("Permission denied"),
                          QStringLiteral("Only administrators can manage accounts."));
         return false;
@@ -957,7 +799,7 @@ bool AuthService::updateUser(int userId, const QString &displayName,
     {
         ScopedDbConnection db;
         UserAccountDao dao(db);
-        ok = runWithAudit(db.get(), [&](AuditLogEntry &audit) {
+        ok = AuditTrail::runWithAudit(db.get(), [&](QSqlDatabase &sql) {
             const auto target = dao.findById(userId);
             if (!target) {
                 error = QStringLiteral("Account not found.");
@@ -986,10 +828,10 @@ bool AuthService::updateUser(int userId, const QString &displayName,
                 {QStringLiteral("active"), target->active, active},
             });
             detail.insert(QStringLiteral("username"), target->username);
-            audit = AuditTrail::entry(AuditTrail::localActor(), QStringLiteral("user.update"),
-                                      QStringLiteral("user"), QString::number(userId),
-                                      AuditResult::Ok, detail);
-            return true;
+            AuditLogEntry audit = AuditTrail::entry(
+                AuditTrail::localActor(), QStringLiteral("user.update"), QStringLiteral("user"),
+                QString::number(userId), AuditResult::Ok, detail);
+            return AuditTrail::append(sql, audit);
         });
         if (!ok && !deniedReason.isEmpty())
             auditDenied(db.get(), QStringLiteral("user.update"), QStringLiteral("user"), deniedReason);
@@ -1010,15 +852,19 @@ bool AuthService::updateUser(int userId, const QString &displayName,
 
 bool AuthService::deleteUser(int userId)
 {
-    if (!authorize(Permission::ManageUsers)) {
-        auditDenied(QStringLiteral("user.delete"), QStringLiteral("user"),
-                    QStringLiteral("missing_permission"));
+    if (!AuditTrail::checkOrRecordDenied(Permission::ManageUsers, QStringLiteral("user.delete"),
+                                         QStringLiteral("user"),
+                                         QStringLiteral("missing_permission"))) {
         emit messageSent(QStringLiteral("Permission denied"),
                          QStringLiteral("Only administrators can manage accounts."));
         return false;
     }
     if (userId == m_currentUser.id) {
-        auditDenied(QStringLiteral("user.delete"), QStringLiteral("user"), QStringLiteral("self"));
+        AuditLogEntry denied = AuditTrail::entry(
+            AuditTrail::localActor(), QStringLiteral("user.delete"), QStringLiteral("user"),
+            QString(), AuditResult::Denied,
+            AuditTrail::snapshot({{QStringLiteral("reason"), QStringLiteral("self")}}));
+        AuditTrail::appendStandalone(denied);
         emit messageSent(QStringLiteral("Accounts"),
                          QStringLiteral("You cannot delete your own account."));
         return false;
@@ -1034,7 +880,7 @@ bool AuthService::deleteUser(int userId)
     {
         ScopedDbConnection db;
         UserAccountDao dao(db);
-        ok = runWithAudit(db.get(), [&](AuditLogEntry &audit) {
+        ok = AuditTrail::runWithAudit(db.get(), [&](QSqlDatabase &sql) {
             const auto target = dao.findById(userId);
             if (!target) {
                 error = QStringLiteral("Account not found.");
@@ -1047,14 +893,14 @@ bool AuthService::deleteUser(int userId)
             }
             if (!dao.remove(userId))
                 return false;
-            audit = AuditTrail::entry(
+            AuditLogEntry audit = AuditTrail::entry(
                 AuditTrail::localActor(), QStringLiteral("user.delete"), QStringLiteral("user"),
                 QString::number(userId), AuditResult::Ok,
                 AuditTrail::snapshot({{QStringLiteral("username"), target->username},
                                       {QStringLiteral("displayName"), target->displayName},
                                       {QStringLiteral("role"), userRoleToString(target->role)},
                                       {QStringLiteral("active"), target->active}}));
-            return true;
+            return AuditTrail::append(sql, audit);
         });
         if (!ok && !deniedReason.isEmpty())
             auditDenied(db.get(), QStringLiteral("user.delete"), QStringLiteral("user"), deniedReason);

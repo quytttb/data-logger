@@ -1,8 +1,5 @@
 #pragma once
-#include <QObject>
 #include <QSqlDatabase>
-#include <QSqlQuery>
-#include <QSqlError>
 #include <QString>
 
 // Database initialisation and connection management (SQLite WAL).
@@ -36,10 +33,14 @@ private:
     static bool ensureSchemaVersion(QSqlDatabase &db);
     // Trả false nếu required pragma (FK, busy_timeout, WAL) không áp dụng được.
     static bool applyPragmas(QSqlDatabase &db);
+    static bool hasColumn(QSqlDatabase &db, const QString &table, const QString &column);
     static bool addColumnIfMissing(QSqlDatabase &db, const QString &table,
                                    const QString &column, const QString &definition);
     static bool dropColumnIfExists(QSqlDatabase &db, const QString &table,
                                    const QString &column);
+    static bool renameColumnIfNeeded(QSqlDatabase &db, const QString &table,
+                                     const QString &oldName, const QString &newName,
+                                     const QString &fallbackDef);
 };
 
 // RAII wrapper around Database::openConnection()/closeConnection(). The

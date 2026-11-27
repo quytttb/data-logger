@@ -3,7 +3,6 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls
 import QtQuick.Layouts
-import DataLogger.Theme
 import DataLogger.Core
 import LoggerKit.Theme
 import LoggerKit.Components
@@ -39,7 +38,6 @@ Rectangle {
     readonly property int fsUnit: 24        // đơn vị (grid + list)
     readonly property int fsBadge: 20       // badge status/alarm
     readonly property int fsPill: 18        // pill DI/DO
-    readonly property int fsValueGrid: 42   // value analog giữa card grid
     readonly property int rowHList: 92      // chiều cao dòng list
     readonly property int cardHGrid: 172    // chiều cao card grid (3 hàng = 516,
                                             // vừa viewport kiosk ~535 cùng margins)
@@ -82,21 +80,12 @@ Rectangle {
                 implicitWidth: sensorGrid.cellWidth
                 implicitHeight: sensorGrid.cellHeight
 
-                // Hide DI/DO if monitorShowDigitalIO is false
-                visible: {
-                    if (card.sensorType === "DI" || card.sensorType === "DO") {
-                        return SettingsController.monitorShowDigitalIO
-                    }
-                    return true
-                }
+                visible: card.isAnalog || SettingsController.monitorShowDigitalIO
 
-                required property string name
                 required property string status
                 required property string statusLabel
                 required property string value
-                required property string rawValue
                 required property string unit
-                required property string lastUpdate
                 required property bool   isAlarm
                 required property string alarmType
                 required property string sensorType
@@ -105,215 +94,50 @@ Rectangle {
                 required property var    diStates  // QVariantList of {label, color}
 
                 readonly property bool isAnalog: card.sensorType === "ANALOG"
-                readonly property bool isDI: card.sensorType === "DI"
-                readonly property bool isDO: card.sensorType === "DO"
-                readonly property bool digitalKnown: card.value === "0" || card.value === "1"
-                // Guard: diStates có thể rỗng/undefined trong lúc model khởi tạo — tránh TypeError
-                readonly property var topStatus: card.diStates && card.diStates.length > 0 ? card.diStates[0] : null
-                readonly property bool hasStatus: topStatus !== null
-                // C++ trả color dạng string ("#...") — ép qua property typed color
-                // để withAlpha() đọc được .r/.g/.b (truyền string trực tiếp sẽ lỗi).
-                readonly property color statusColor: card.status === "00" ? AppColors.success
-                    : card.status === "02" ? AppColors.error
-                    : (card.status === "01" || card.status === "03") ? AppColors.warning
-                    : AppColors.outlineVariant
+                readonly property string topDiLabel: card.diStates?.[0]?.label ?? ""
 
-                Rectangle {
-                    id: cardBg
+                SensorValueCard {
+                    id: valueCard
                     anchors.fill: parent
                     anchors.margins: 6
-                    radius: AppTheme.cardRadius
-                    color: AppColors.monitorCardBg
-                    border.color: {
-                        // Analog: viền theo màu DI status đang active (đã sort theo ưu tiên),
-                        // hạ sáng ~35% để đỡ chói trên kiosk.
-                        if (card.isAnalog) {
-                            return AppColors.withAlpha(card.statusColor, 0.65);
-                        }
-                        // DI/DO: viền theo ON/OFF
-                        if (card.isDI && card.value === "1") return AppColors.withAlpha(IoColors.diActive, 0.65);
-                        if (card.isDO && card.value === "1") return AppColors.withAlpha(IoColors.doActive, 0.65);
-                        return AppColors.withAlpha(AppColors.outlineVariant, 0.65);
-                    }
-                    border.width: {
-                        // Analog: Error/Maintenance dày hơn (3), còn lại 2
-                        if (card.isAnalog && card.diStates && card.diStates.length > 0) {
-                            var label = card.diStates[0].label;
-                            if (label === "Error" || label === "Maintenance") return 3;
-                            return 2;
-                        }
-                        // DI/DO: ON dày hơn
-                        if ((card.isDI || card.isDO) && card.value === "1") return 2;
-                        return 1;
-                    }
+                    compact: false
+                    name: card.displayName
+                    unit: card.unit
+                    value: card.value
+                    sensorType: card.sensorType
+                    valid: card.isAnalog ? card.value !== "" && card.value !== "—"
+                                         : card.value === "0" || card.value === "1"
+                    digitalOn: card.value === "1"
+                    statusText: card.isAnalog ? card.statusLabel : ""
+                    statusColor: card.status === "00" ? AppColors.success
+                        : card.status === "02" ? AppColors.error
+                        : (card.status === "01" || card.status === "03") ? AppColors.warning
+                        : AppColors.outlineVariant
+                    valueColor: card.isAlarm || card.status === "02"
+                        ? AppColors.error : AppColors.primaryText
+                    frameWidth: card.isAnalog && card.topDiLabel.length > 0
+                        ? (card.topDiLabel === "Error" || card.topDiLabel === "Maintenance" ? 3 : 2)
+                        : (valueCard.digitalActive ? 2 : 1)
+                    alarmText: !card.isAlarm || !card.isAnalog ? ""
+                        : card.alarmType === "min" ? qsTr("▼ MIN")
+                        : card.alarmType === "max" ? qsTr("▲ MAX") : qsTr("ALARM")
+                    footerAction: card.isAnalog ? calibrationAction : null
+                }
 
-                    ColumnLayout {
-                        anchors.fill: parent
-                        anchors.margins: AppTheme.spacingSM
-                        spacing: 4
-
-                        // ── Header Row ──────────────────────────────
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: 8
-
-                            Rectangle {
-                                visible: !card.isAnalog
-                                implicitWidth: 44; implicitHeight: 26; radius: AppTheme.radiusTiny
-                                color: card.isDI ? IoColors.diStrong : IoColors.doStrong
-                                Text {
-                                    anchors.centerIn: parent
-                                    text: card.isDI ? qsTr("DI") : qsTr("DO")
-                                    color: AppColors.onPrimary; font.bold: true; font.pixelSize: monitorRoot.fsPill
-                                }
-                            }
-
-                            Text {
-                                text: card.displayName
-                                color: AppColors.primaryText
-                                font.pixelSize: monitorRoot.fsName; font.bold: true
-                                elide: Text.ElideRight
-                                Layout.fillWidth: true
-                            }
-
-                            Text {
-                                visible: card.isAnalog
-                                text: card.unit
-                                color: AppColors.onSurfaceVariant
-                                font.pixelSize: monitorRoot.fsUnit; font.bold: true
-                                horizontalAlignment: Text.AlignRight
-                                wrapMode: Text.NoWrap
-                                maximumLineCount: 1
-                                elide: Text.ElideRight
-                                Layout.maximumWidth: 120
-                            }
-                        }
-
-                        // ── Center Content ───────────────────────────
-                        Item {
-                            Layout.fillWidth: true
-                            Layout.fillHeight: true
-
-                            Text {
-                                visible: card.isAnalog
-                                anchors.centerIn: parent
-                                text: card.value
-                                color: card.isAlarm ? AppColors.error
-                                     : (card.status === "02" ? AppColors.error : AppColors.primaryText)
-                                font.pixelSize: monitorRoot.fsValueGrid
-                                font.family: AppTypography.monoFamily
-                                font.weight: Font.DemiBold
-                            }
-
-                            Column {
-                                visible: card.isDI
-                                anchors.centerIn: parent
-                                spacing: 4
-                                Rectangle {
-                                    implicitWidth: 56; implicitHeight: 56; radius: width / 2
-                                    anchors.horizontalCenter: parent.horizontalCenter
-                                    color: card.value === "1" ? IoColors.diOnBg : IoColors.ioInactive
-                                    border.color: card.value === "1" ? IoColors.diActive : IoColors.ioInactiveBorder
-                                    border.width: 3
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: !card.digitalKnown ? qsTr("—")
-                                             : (card.value === "1" ? qsTr("ON") : qsTr("OFF"))
-                                        color: AppColors.onPrimary; font.pixelSize: 24; font.bold: true
-                                    }
-                                }
-                                Text {
-                                    anchors.horizontalCenter: parent.horizontalCenter
-                                    text: !card.digitalKnown ? qsTr("INPUT UNKNOWN")
-                                         : (card.value === "1" ? qsTr("INPUT ON") : qsTr("INPUT OFF"))
-                                    color: card.value === "1" ? IoColors.diActive : AppColors.onSurfaceVariant
-                                    font.pixelSize: 22; font.bold: true
-                                }
-                            }
-
-                            Column {
-                                visible: card.isDO
-                                anchors.centerIn: parent
-                                spacing: 4
-                                Rectangle {
-                                    implicitWidth: 56; implicitHeight: 56; radius: width / 2
-                                    anchors.horizontalCenter: parent.horizontalCenter
-                                    color: card.value === "1" ? IoColors.doStrong : IoColors.ioInactive
-                                    border.color: card.value === "1" ? IoColors.doActive : IoColors.ioInactiveBorder
-                                    border.width: 3
-                                    Text {
-                                        anchors.centerIn: parent
-                                        text: !card.digitalKnown ? qsTr("—")
-                                             : (card.value === "1" ? qsTr("ON") : qsTr("OFF"))
-                                        color: AppColors.onPrimary; font.pixelSize: 24; font.bold: true
-                                    }
-                                }
-                                Text {
-                                    anchors.horizontalCenter: parent.horizontalCenter
-                                    text: !card.digitalKnown ? qsTr("RELAY UNKNOWN")
-                                         : (card.value === "1" ? qsTr("RELAY ON") : qsTr("RELAY OFF"))
-                                    color: card.value === "1" ? IoColors.doActive : AppColors.onSurfaceVariant
-                                    font.pixelSize: 22; font.bold: true
-                                }
-                            }
-                        }
-
-                        // ── Footer Row ───────────────────────────────
-                        RowLayout {
-                            Layout.fillWidth: true
-                            spacing: 4
-
-                            // Status badge: nền mờ dịu, không viền (giống style list) —
-                            // badge DO trigger (MAX/MIN) giữ nguyên bên dưới.
-                            Rectangle {
-                                visible: card.isAnalog
-                                color: AppColors.withAlpha(card.statusColor, 0.12)
-                                border.width: 0
-                                radius: AppTheme.radiusTiny
-                                implicitWidth: statusText.implicitWidth + 10
-                                implicitHeight: statusText.implicitHeight + 4
-                                Text {
-                                    id: statusText
-                                    anchors.centerIn: parent
-                                    text: card.statusLabel
-                                    color: card.statusColor
-                                    font.pixelSize: monitorRoot.fsBadge
-                                    font.bold: true
-                                }
-                            }
-
-                            Item { Layout.fillWidth: true }
-
-                            // Hiệu chuẩn analog yêu cầu operator/admin qua access gate.
-                            AppButton {
-                                visible: card.isAnalog
-                                text: qsTr("Calibrate")
-                                kind: AppButton.Neutral
-                                font.pixelSize: 16
-                                onClicked: monitorRoot.calibrationRequested(card.sensorId,
-                                                                            card.displayName,
-                                                                            card.unit)
-                            }
-
-                            // MAX/MIN alarm badge — màu khớp dạng List: nền error trong suốt + text error
-                            Rectangle {
-                                visible: card.isAlarm && card.isAnalog
-                                color: AppColors.withAlpha(AppColors.error, 0.2)
-                                border.width: 1
-                                border.color: AppColors.error
-                                radius: AppTheme.radiusTiny
-                                implicitWidth: alarmLabel.implicitWidth + 10
-                                implicitHeight: alarmLabel.implicitHeight + 4
-                                Text {
-                                    id: alarmLabel
-                                    anchors.centerIn: parent
-                                    text: card.alarmType === "min" ? qsTr("▼ MIN")
-                                        : (card.alarmType === "max" ? qsTr("▲ MAX") : qsTr("ALARM"))
-                                    color: AppColors.error
-                                    font.pixelSize: monitorRoot.fsBadge; font.bold: true
-                                }
-                            }
-                        }
+                Component {
+                    id: calibrationAction
+                    AppButton {
+                        text: qsTr("Calibrate")
+                        kind: AppButton.Neutral
+                        implicitHeight: 36
+                        topInset: 0
+                        bottomInset: 0
+                        leftPadding: 10
+                        rightPadding: 10
+                        font.pixelSize: 15
+                        onClicked: monitorRoot.calibrationRequested(card.sensorId,
+                                                                    card.displayName,
+                                                                    card.unit)
                     }
                 }
             }
@@ -513,7 +337,7 @@ Rectangle {
         EmptyStatePlaceholder {
             Layout.fillWidth: true
             Layout.fillHeight: true
-            visible: sensorGrid.count === 0
+            visible: SettingsController.monitorViewMode === "grid" && sensorGrid.count === 0
             message: "No active sensors.\nOpen Settings to add sensors, then press Start monitoring."
             iconName: "chip"
         }

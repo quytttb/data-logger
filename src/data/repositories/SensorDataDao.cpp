@@ -1,4 +1,5 @@
 #include "SensorDataDao.h"
+#include "data/db/SqlBind.h"
 #include <QSqlQuery>
 #include <QSqlRecord>
 #include <QSqlError>
@@ -10,8 +11,8 @@ SensorData SensorDataDao::rowToData(const QSqlRecord &r) {
     SensorData d;
     d.id        = r.value("id").toInt();
     d.sensorId  = r.value("sensor_id").toInt();
-    if (!r.value("raw_value").isNull()) d.rawValue = r.value("raw_value").toDouble();
-    if (!r.value("value").isNull())     d.value    = r.value("value").toDouble();
+    d.rawValue  = SqlBind::readOptDouble(r.value("raw_value"));
+    d.value     = SqlBind::readOptDouble(r.value("value"));
     d.status    = r.value("status").toString();
     d.isAlarm   = r.value("is_alarm").toBool();
     d.alarmType = r.value("alarm_type").toString();
@@ -31,12 +32,12 @@ bool SensorDataDao::insertBatch(const QList<SensorData> &records) {
     int failures = 0;
     for (const SensorData &d : records) {
         q.bindValue(":sid", d.sensorId);
-        q.bindValue(":rv",  d.rawValue.has_value() ? QVariant(*d.rawValue) : QVariant());
-        q.bindValue(":v",   d.value.has_value() ? QVariant(*d.value) : QVariant());
+        q.bindValue(":rv",  SqlBind::optDoubleVariant(d.rawValue));
+        q.bindValue(":v",   SqlBind::optDoubleVariant(d.value));
         q.bindValue(":st",  d.status);
         q.bindValue(":ia",  d.isAlarm ? 1 : 0);
         // Qt/SQLite may bind empty QString as NULL; schema requires NOT NULL.
-        q.bindValue(":at",  d.alarmType.isEmpty() ? QStringLiteral("") : d.alarmType);
+        q.bindValue(":at",  SqlBind::nonNullText(d.alarmType));
         q.bindValue(":ra",  d.recordedAt.toString(Qt::ISODate));
         if (!q.exec()) {
             // M-4 fix: skip the bad record instead of rolling back the entire
@@ -166,14 +167,6 @@ SensorDataDao::WindowAggregate SensorDataDao::aggregateWindow(int sensorId,
         }
     }
     return agg;
-}
-
-int SensorDataDao::deleteOlderThan(const QDateTime &cutoff) {
-    QSqlQuery q(m_db);
-    q.prepare("DELETE FROM sensor_data WHERE recorded_at < :cutoff");
-    q.bindValue(":cutoff", cutoff.toString(Qt::ISODate));
-    q.exec();
-    return q.numRowsAffected();
 }
 
 int SensorDataDao::deleteOlderThanChunked(const QDateTime &cutoff, int chunkSize) {

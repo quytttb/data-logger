@@ -3,6 +3,7 @@
 #include <QSysInfo>
 #include <QCryptographicHash>
 #include <QRegularExpression>
+#include <QtDebug>
 
 namespace DeviceId {
 
@@ -61,11 +62,6 @@ QString effectiveHardwareId()
 }
 
 } // namespace
-
-QString hardwareSerial()
-{
-    return readCpuSerial();
-}
 
 QString stationCode()
 {

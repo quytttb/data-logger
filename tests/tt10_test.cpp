@@ -1,5 +1,6 @@
 #include "utils/tt10/ReportNaming.h"
 #include "tt10/Tt10ReportWriter.h"
+#include "data/models/AppConfig.h"
 #include "data/models/Sensor.h"
 #include "data/models/SensorData.h"
 #include <QCoreApplication>

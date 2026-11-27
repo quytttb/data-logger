@@ -1,4 +1,5 @@
 #include "SensorDao.h"
+#include "data/db/SqlBind.h"
 #include <QSqlQuery>
 #include <QSqlRecord>
 #include <QSqlError>
@@ -11,10 +12,7 @@ Sensor SensorDao::rowToSensor(const QSqlRecord &r) {
     s.id              = r.value("id").toInt();
     s.sensorType      = sensorTypeFromString(r.value("sensor_type").toString());
     s.name            = r.value("name").toString();
-    if (r.contains(QStringLiteral("sensor_symbol")))
-        s.sensorSymbol = r.value("sensor_symbol").toString();
-    else
-        s.sensorSymbol = r.value("parameter_code").toString();
+    s.sensorSymbol    = r.value("sensor_symbol").toString();
     s.unit            = r.value("unit").toString();
     s.slaveId         = r.value("slave_id").toInt();
     s.registerAddress = r.value("register_address").toInt();
@@ -22,18 +20,12 @@ Sensor SensorDao::rowToSensor(const QSqlRecord &r) {
     s.dataType        = r.value("data_type").toString();
     s.dataFormat      = r.value("data_format").toString();
     s.coefficient     = r.value("coefficient").toString();
-    if (!r.value("min_threshold").isNull())
-        s.minThreshold = r.value("min_threshold").toDouble();
-    if (!r.value("max_threshold").isNull())
-        s.maxThreshold = r.value("max_threshold").toDouble();
+    s.minThreshold    = SqlBind::readOptDouble(r.value("min_threshold"));
+    s.maxThreshold    = SqlBind::readOptDouble(r.value("max_threshold"));
     s.reportIndex     = r.value("report_index").toInt();
     s.decimals        = r.value("decimals").toInt();
-    s.transmitEnabled = r.contains(QStringLiteral("transmit_enabled"))
-        ? r.value("transmit_enabled").toBool()
-        : false;
-    s.diType          = r.value("di_type").toString();
+    s.transmitEnabled = r.value("transmit_enabled").toBool();
     s.active          = r.value("active").toBool();
-    s.createdAt       = QDateTime::fromString(r.value("created_at").toString(), Qt::ISODate);
     return s;
 }
 
@@ -45,7 +37,6 @@ AnalogDigitalLink SensorDao::rowToLink(const QSqlRecord &r) {
     l.diType          = r.value("di_type").toString();
     l.triggerOnMax    = r.value("trigger_on_max").toBool();
     l.triggerOnMin    = r.value("trigger_on_min").toBool();
-    l.createdAt       = QDateTime::fromString(r.value("created_at").toString(), Qt::ISODate);
     return l;
 }
 
@@ -78,37 +69,36 @@ bool SensorDao::save(Sensor &s) {
             (sensor_type, name, sensor_symbol, unit, slave_id, register_address,
              register_type, data_type, data_format, coefficient,
              min_threshold, max_threshold, report_index,
-             decimals, transmit_enabled, di_type, active)
+             decimals, transmit_enabled, active)
             VALUES (:st, :nm, :sym, :un, :sid, :ra,
                     :rt, :dt, :df, :co,
                     :mn, :mx, :ri,
-                    :dec, :tx, :dit, :act))");
+                    :dec, :tx, :act))");
     } else {
         q.prepare(R"(UPDATE sensor SET
             sensor_type=:st, name=:nm, sensor_symbol=:sym, unit=:un, slave_id=:sid,
             register_address=:ra, register_type=:rt, data_type=:dt,
             data_format=:df, coefficient=:co, min_threshold=:mn,
             max_threshold=:mx, report_index=:ri,
-            decimals=:dec, transmit_enabled=:tx, di_type=:dit, active=:act WHERE id=:id)");
+            decimals=:dec, transmit_enabled=:tx, active=:act WHERE id=:id)");
         q.bindValue(":id", s.id);
     }
 
     q.bindValue(":st",  sensorTypeToString(s.sensorType));
-    q.bindValue(":nm",  s.name);
-    q.bindValue(":sym", s.sensorSymbol);
-    q.bindValue(":un",  s.unit);
+    q.bindValue(":nm",  SqlBind::nonNullText(s.name));
+    q.bindValue(":sym", SqlBind::nonNullText(s.sensorSymbol));
+    q.bindValue(":un",  SqlBind::nonNullText(s.unit));
     q.bindValue(":sid", s.slaveId);
     q.bindValue(":ra",  s.registerAddress);
-    q.bindValue(":rt",  s.registerType);
-    q.bindValue(":dt",  s.dataType);
-    q.bindValue(":df",  s.dataFormat);
+    q.bindValue(":rt",  SqlBind::nonNullText(s.registerType));
+    q.bindValue(":dt",  SqlBind::nonNullText(s.dataType));
+    q.bindValue(":df",  SqlBind::nonNullText(s.dataFormat));
     q.bindValue(":co",  s.coefficient);
-    q.bindValue(":mn",  s.minThreshold.has_value() ? QVariant(*s.minThreshold) : QVariant());
-    q.bindValue(":mx",  s.maxThreshold.has_value() ? QVariant(*s.maxThreshold) : QVariant());
+    q.bindValue(":mn",  SqlBind::optDoubleVariant(s.minThreshold));
+    q.bindValue(":mx",  SqlBind::optDoubleVariant(s.maxThreshold));
     q.bindValue(":ri",  s.reportIndex);
     q.bindValue(":dec", s.decimals);
     q.bindValue(":tx",  s.transmitEnabled ? 1 : 0);
-    q.bindValue(":dit", s.diType.isEmpty() ? QVariant() : QVariant(s.diType));
     q.bindValue(":act", s.active ? 1 : 0);
 
     if (!q.exec()) {
@@ -163,7 +153,7 @@ bool SensorDao::saveLink(AnalogDigitalLink &l) {
     }
     q.bindValue(":a",    l.analogSensorId);
     q.bindValue(":d",    l.digitalSensorId);
-    q.bindValue(":dt",   l.diType.isEmpty() ? QVariant() : QVariant(l.diType));
+    q.bindValue(":dt",   SqlBind::nullableText(l.diType));
     q.bindValue(":tm",   l.triggerOnMax ? 1 : 0);
     q.bindValue(":tmin", l.triggerOnMin ? 1 : 0);
     if (!q.exec()) return false;
@@ -197,4 +187,22 @@ bool SensorDao::updateTransmission(int id, const QString &sensorSymbol, bool tra
     q.bindValue(":tx", transmitEnabled ? 1 : 0);
     q.bindValue(":id", id);
     return q.exec();
+}
+
+bool SensorDao::updateThresholds(int id,
+                                 const std::optional<double> &minThreshold,
+                                 const std::optional<double> &maxThreshold)
+{
+    QSqlQuery q(m_db);
+    q.prepare(R"(UPDATE sensor
+                 SET min_threshold = :mn, max_threshold = :mx
+                 WHERE id = :id AND sensor_type = 'ANALOG' AND active = 1)");
+    q.bindValue(":mn", SqlBind::optDoubleVariant(minThreshold));
+    q.bindValue(":mx", SqlBind::optDoubleVariant(maxThreshold));
+    q.bindValue(":id", id);
+    if (!q.exec()) {
+        qWarning() << "SensorDao::updateThresholds error:" << q.lastError().text();
+        return false;
+    }
+    return q.numRowsAffected() == 1;
 }

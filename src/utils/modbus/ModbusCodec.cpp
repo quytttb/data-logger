@@ -1,7 +1,18 @@
 #include "ModbusCodec.h"
+#include <cmath>
+#include <cstdint>
 #include <cstring>
 
 namespace ModbusCodec {
+
+namespace {
+
+constexpr quint16 swapBytes16(quint16 w)
+{
+    return quint16(((w >> 8) & 0xFF) | ((w & 0xFF) << 8));
+}
+
+} // namespace
 
 QList<int> supportedBaudrates()
 {
@@ -55,15 +66,13 @@ double decodeRegisters(const QVector<quint16> &regs,
     // 16-bit: AB = big-endian (native), BA = byte swap
     if (dt == QLatin1String("uint16")) {
         if (f == QLatin1String("BA"))
-            return ((regs[0] >> 8) & 0xFF) | ((regs[0] & 0xFF) << 8);
+            return swapBytes16(regs[0]);
         return regs[0];
     }
     if (dt == QLatin1String("int16")) {
         const qint16 v = static_cast<qint16>(regs[0]);
-        if (f == QLatin1String("BA")) {
-            const quint16 swapped = ((regs[0] >> 8) & 0xFF) | ((regs[0] & 0xFF) << 8);
-            return static_cast<qint16>(swapped);
-        }
+        if (f == QLatin1String("BA"))
+            return static_cast<qint16>(swapBytes16(regs[0]));
         return v;
     }
 
@@ -76,10 +85,6 @@ double decodeRegisters(const QVector<quint16> &regs,
     //   BADC: 34 12 78 56 -> byte swap trong từng word
     //   DCBA: 78 56 34 12 -> byte swap + word swap
     //   BA  : legacy alias của CDAB cho 32-bit (giữ tương thích test cũ)
-    auto swapBytes16 = [](quint16 w) -> quint16 {
-        return quint16(((w >> 8) & 0xFF) | ((w & 0xFF) << 8));
-    };
-
     quint32 raw32 = 0;
     if (f == QLatin1String("CDAB") || f == QLatin1String("BA")) {
         raw32 = (quint32(regs[1]) << 16) | regs[0];
@@ -106,14 +111,25 @@ double decodeRegisters(const QVector<quint16> &regs,
     return regs[0];
 }
 
+double decodeDataUnit(const QModbusDataUnit &unit,
+                      const QString &dataType,
+                      const QString &dataFormat) {
+    if (unit.registerType() == QModbusDataUnit::Coils
+        || unit.registerType() == QModbusDataUnit::DiscreteInputs) {
+        return (unit.valueCount() > 0 && unit.value(0)) ? 1.0 : 0.0;
+    }
+    QVector<quint16> regs;
+    regs.reserve(static_cast<qsizetype>(unit.valueCount()));
+    for (qsizetype i = 0; i < static_cast<qsizetype>(unit.valueCount()); ++i)
+        regs.append(unit.value(i));
+    return decodeRegisters(regs, dataType, dataFormat);
+}
+
 QVector<quint16> encodeRegisters(double value,
                                 const QString &dataType,
                                 const QString &dataFormat) {
     const QString dt = dataType.toLower();
     const QString f = dataFormat.toUpper().trimmed();
-    auto swapBytes16 = [](quint16 w) -> quint16 {
-        return quint16(((w >> 8) & 0xFF) | ((w & 0xFF) << 8));
-    };
 
     // Guard NaN/Inf — caller nên validate trước, nhưng encode trả 0 để tránh UB
     if (!std::isfinite(value))

@@ -1,12 +1,8 @@
 #include "TesterWorker.h"
 #include "utils/modbus/ModbusCodec.h"
-#include "utils/modbus/ModbusPortGuard.h"
-#include <QModbusDataUnit>
-#include <QModbusReply>
 #include <QSerialPort>
 #include <QDebug>
 #include <cmath>
-#include <cstring>
 
 namespace {
 constexpr int kClientTimeoutMs = 1000;  // Modbus client response timeout
@@ -17,7 +13,7 @@ constexpr int kReplyWaitMs = kClientTimeoutMs * 2 + 500;
 TesterWorker::TesterWorker(QObject *parent) : QObject(parent) {}
 
 TesterWorker::~TesterWorker() {
-    abortAwait();
+    m_awaiter.abort();
     if (m_client) {
         m_client->disconnectDevice();
         delete m_client;
@@ -46,7 +42,7 @@ void TesterWorker::doConnect(const QString &port, int baudrate,
         // Reconnect khi idle: hủy scan/await cũ (bản block cũ để scan chạy
         // tiếp trên client mới — sai). Op mới không bị busy reject ở đây vì
         // doConnect là op quản lý kết nối, không phải op dữ liệu.
-        abortAwait();
+        m_awaiter.abort();
         finishScan();
         m_client->disconnectDevice();
         m_client->deleteLater();
@@ -55,15 +51,8 @@ void TesterWorker::doConnect(const QString &port, int baudrate,
     }
 
     m_client = new QModbusRtuSerialClient(this);
-    m_client->setConnectionParameter(QModbusDevice::SerialPortNameParameter, port);
-    m_client->setConnectionParameter(QModbusDevice::SerialBaudRateParameter, baudrate);
-    m_client->setConnectionParameter(QModbusDevice::SerialDataBitsParameter, bytesize);
-    m_client->setConnectionParameter(QModbusDevice::SerialParityParameter,
-        parity == "E" ? QSerialPort::EvenParity :
-        parity == "O" ? QSerialPort::OddParity  : QSerialPort::NoParity);
-    m_client->setConnectionParameter(QModbusDevice::SerialStopBitsParameter, stopbits);
-    m_client->setTimeout(kClientTimeoutMs);
-    m_client->setNumberOfRetries(1);
+    ModbusRtuHelper::configureRtuClient(m_client, port, baudrate, bytesize,
+                                          parity, stopbits, kClientTimeoutMs);
 
     if (m_client->connectDevice()) {
         m_connected = true;
@@ -100,7 +89,7 @@ void TesterWorker::releasePort() {
 }
 
 void TesterWorker::doDisconnect() {
-    abortAwait();
+    m_awaiter.abort();
     finishScan(); // chỉ emit scanFinished nếu scan đang chạy
     if (m_client) {
         m_client->disconnectDevice();
@@ -115,7 +104,7 @@ void TesterWorker::doDisconnect() {
 // ── Async await core (1 in-flight tại 1 thời điểm, cùng thread) ──
 
 bool TesterWorker::checkBusy(const char *op) {
-    if (m_awaitReply || m_scanning) {
+    if (m_awaiter.isBusy() || m_scanning) {
         emit messageSent(QStringLiteral("Busy"),
             QStringLiteral("%1 ignored: another operation is running.")
                 .arg(QString::fromUtf8(op)));
@@ -124,153 +113,10 @@ bool TesterWorker::checkBusy(const char *op) {
     return false;
 }
 
-void TesterWorker::sendAndAwait(QModbusReply *reply, int timeoutMs, ReplyCont cont) {
-    Q_ASSERT(!m_awaitReply);
-    if (!m_replyTimer) {
-        // Tạo lazy trên worker thread (mọi slot đều chạy ở đây).
-        m_replyTimer = new QTimer(this);
-        m_replyTimer->setSingleShot(true);
-        connect(m_replyTimer, &QTimer::timeout, this, &TesterWorker::onAwaitTimeout);
-    }
-    if (!reply) {
-        cont(nullptr, true);
-        return;
-    }
-    connect(reply, &QModbusReply::finished, reply, &QObject::deleteLater);
-    m_awaitReply = reply;
-    m_awaitCont = std::move(cont);
-    connect(reply, &QModbusReply::finished, this, &TesterWorker::onAwaitFinished);
-    m_replyTimer->start(timeoutMs);
-}
-
-void TesterWorker::onAwaitFinished() {
-    auto *reply = qobject_cast<QModbusReply *>(sender());
-    m_replyTimer->stop();
-    auto cont = std::move(m_awaitCont);
-    m_awaitReply = nullptr;
-    m_awaitCont = {};
-    cont(reply, false);
-}
-
-void TesterWorker::onAwaitTimeout() {
-    auto *reply = m_awaitReply;
-    auto cont = std::move(m_awaitCont);
-    m_awaitReply = nullptr;
-    m_awaitCont = {};
-    cont(reply, true);
-}
-
-void TesterWorker::abortAwait() {
-    if (m_replyTimer) m_replyTimer->stop();
-    if (m_awaitReply) {
-        disconnect(m_awaitReply, &QModbusReply::finished,
-                   this, &TesterWorker::onAwaitFinished);
-        m_awaitReply->deleteLater();
-        m_awaitReply = nullptr;
-    }
-    m_awaitCont = {};
-}
-
 void TesterWorker::finishScan() {
     if (!m_scanning) return;
     m_scanning = false;
     emit scanFinished();
-}
-
-void TesterWorker::doReadRegister(int slaveId, int address,
-                                   const QString &registerType,
-                                   const QString &dataType,
-                                   const QString &dataFormat) {
-    if (!m_connected || !m_client) {
-        emit messageSent(QStringLiteral("Error"), QStringLiteral("Not connected."));
-        return;
-    }
-    if (checkBusy("Read")) return;
-
-    const QString reg = ModbusCodec::normalizeRegisterType(registerType);
-    QModbusDataUnit::RegisterType regEnum = ModbusCodec::toRegisterEnum(reg);
-
-    const int count = ModbusCodec::registerCountForDataType(dataType);
-    QModbusDataUnit request(regEnum, address, count);
-    auto *reply = m_client->sendReadRequest(request, slaveId);
-    if (!reply) {
-        emit messageSent(QStringLiteral("Error"), QStringLiteral("No reply object."));
-        return;
-    }
-
-    sendAndAwait(reply, kReplyWaitMs,
-            [this, slaveId, address, reg, regEnum, dataType, dataFormat](
-                    QModbusReply *reply, bool timedOut) {
-        if (timedOut || !reply) {
-            emit readCompleted({{QStringLiteral("ok"), false},
-                                {QStringLiteral("error"), QStringLiteral("Response timeout")}});
-            return;
-        }
-        if (reply->error() != QModbusDevice::NoError) {
-            emit readCompleted({{QStringLiteral("ok"), false},
-                                {QStringLiteral("error"), reply->errorString()}});
-            return;
-        }
-
-        QModbusDataUnit unit = reply->result();
-
-        double raw = 0;
-        if (regEnum == QModbusDataUnit::Coils || regEnum == QModbusDataUnit::DiscreteInputs) {
-            raw = unit.value(0) ? 1.0 : 0.0;
-        } else {
-            QVector<quint16> regs;
-            for (uint i = 0; i < unit.valueCount(); ++i)
-                regs << unit.value(i);
-            raw = ModbusCodec::decodeRegisters(regs, dataType, dataFormat);
-        }
-        emit readCompleted({{QStringLiteral("ok"), true}, {QStringLiteral("raw"), raw},
-                            {QStringLiteral("address"), address},
-                            {QStringLiteral("slave_id"), slaveId},
-                            {QStringLiteral("register_type"), reg}});
-    });
-}
-
-void TesterWorker::doWriteRegister(int slaveId, int address,
-                                    const QString &registerType,
-                                    const QString &dataType,
-                                    const QString &dataFormat,
-                                    double value) {
-    if (!m_connected || !m_client) {
-        emit messageSent(QStringLiteral("Error"), QStringLiteral("Not connected."));
-        return;
-    }
-    if (checkBusy("Write")) return;
-
-    const QString reg = ModbusCodec::normalizeRegisterType(registerType);
-    if (reg == QStringLiteral("coil")) {
-        writeCoilInternal(slaveId, address, value >= 0.5);
-        return;
-    }
-
-    const QVector<quint16> regs = ModbusCodec::encodeRegisters(value, dataType, dataFormat);
-    if (regs.isEmpty()) {
-        emit writeCompleted({{QStringLiteral("ok"), false},
-                             {QStringLiteral("error"), QStringLiteral("Value out of range or NaN/Inf for ") + dataType}});
-        return;
-    }
-
-    QModbusDataUnit unit(QModbusDataUnit::HoldingRegisters, address, regs.size());
-    for (int i = 0; i < regs.size(); ++i) unit.setValue(i, regs[i]);
-    auto *reply = m_client->sendWriteRequest(unit, slaveId);
-    if (!reply) {
-        emit messageSent(QStringLiteral("Error"), QStringLiteral("No reply object."));
-        return;
-    }
-    sendAndAwait(reply, kReplyWaitMs,
-            [this](QModbusReply *reply, bool timedOut) {
-        if (timedOut || !reply) {
-            emit writeCompleted({{QStringLiteral("ok"), false},
-                                 {QStringLiteral("error"), QStringLiteral("Response timeout")}});
-            return;
-        }
-        emit writeCompleted({{QStringLiteral("ok"), reply->error() == QModbusDevice::NoError},
-                             {QStringLiteral("error"), reply->errorString()}});
-    });
 }
 
 void TesterWorker::doWriteSingle(const QString &registerType, int address,
@@ -287,20 +133,40 @@ void TesterWorker::doWriteSingle(const QString &registerType, int address,
         const bool coilVal = valueStr.trimmed() == QStringLiteral("1")
                           || valueStr.trimmed().toLower() == QStringLiteral("true");
         writeCoilInternal(slaveId, address, coilVal);
-    } else {
-        bool convOk = false;
-        const double val = valueStr.toDouble(&convOk);
-        if (!convOk) {
-            emit messageSent(QStringLiteral("Error"), QStringLiteral("Invalid numeric value."));
+        return;
+    }
+
+    bool convOk = false;
+    const double val = valueStr.toDouble(&convOk);
+    if (!convOk) {
+        emit messageSent(QStringLiteral("Error"), QStringLiteral("Invalid numeric value."));
+        return;
+    }
+
+    const QVector<quint16> regs = ModbusCodec::encodeRegisters(val, dataType, QStringLiteral("AB"));
+    if (regs.isEmpty()) {
+        emit writeCompleted({{QStringLiteral("ok"), false},
+                             {QStringLiteral("error"), QStringLiteral("Value out of range or NaN/Inf for ") + dataType}});
+        return;
+    }
+
+    QModbusDataUnit unit(QModbusDataUnit::HoldingRegisters, address, regs.size());
+    for (int i = 0; i < regs.size(); ++i) unit.setValue(i, regs[i]);
+    auto *reply = m_client->sendWriteRequest(unit, slaveId);
+    if (!reply) {
+        emit messageSent(QStringLiteral("Error"), QStringLiteral("No reply object."));
+        return;
+    }
+    m_awaiter.sendAndAwait(reply, kReplyWaitMs,
+            [this](QModbusReply *reply, bool timedOut) {
+        if (timedOut || !reply) {
+            emit writeCompleted({{QStringLiteral("ok"), false},
+                                 {QStringLiteral("error"), QStringLiteral("Response timeout")}});
             return;
         }
-        doWriteRegister(slaveId, address, reg, dataType, QStringLiteral("AB"), val);
-    }
-}
-
-void TesterWorker::doWriteCoil(int slaveId, int address, bool value) {
-    if (checkBusy("Write")) return;
-    writeCoilInternal(slaveId, address, value);
+        emit writeCompleted({{QStringLiteral("ok"), reply->error() == QModbusDevice::NoError},
+                             {QStringLiteral("error"), reply->errorString()}});
+    });
 }
 
 void TesterWorker::writeCoilInternal(int slaveId, int address, bool value) {
@@ -309,7 +175,7 @@ void TesterWorker::writeCoilInternal(int slaveId, int address, bool value) {
     unit.setValue(0, value ? 1 : 0);
     auto *reply = m_client->sendWriteRequest(unit, slaveId);
     if (!reply) return;
-    sendAndAwait(reply, kReplyWaitMs,
+    m_awaiter.sendAndAwait(reply, kReplyWaitMs,
             [this](QModbusReply *reply, bool timedOut) {
         if (timedOut || !reply) {
             emit writeCompleted({{QStringLiteral("ok"), false},
@@ -317,38 +183,6 @@ void TesterWorker::writeCoilInternal(int slaveId, int address, bool value) {
             return;
         }
         emit writeCompleted({{QStringLiteral("ok"), reply->error() == QModbusDevice::NoError}});
-    });
-}
-
-void TesterWorker::doScanSlavesById(int startId, int endId) {
-    if (!m_connected || !m_client) {
-        emit messageSent(QStringLiteral("Error"), QStringLiteral("Not connected."));
-        return;
-    }
-    if (checkBusy("Scan")) { emit scanFinished(); return; }
-    m_scanById = true;
-    m_scanning = true;
-    m_scanTotal = endId - startId + 1;
-    m_scanCur = 0;
-    m_scanIdCur = startId;
-    m_scanIdEnd = endId;
-    scanIdStep();
-}
-
-void TesterWorker::scanIdStep() {
-    if (!m_scanning || !m_connected || !m_client) { finishScan(); return; }
-    if (m_scanIdCur > m_scanIdEnd) { finishScan(); return; }
-    const int id = m_scanIdCur++;
-    emit scanProgressUpdated(++m_scanCur, m_scanTotal);
-    QModbusDataUnit unit(QModbusDataUnit::HoldingRegisters, 0, 1);
-    auto *reply = m_client->sendReadRequest(unit, id);
-    if (!reply) { scanIdStep(); return; }
-    sendAndAwait(reply, kReplyWaitMs, [this, id](QModbusReply *reply, bool timedOut) {
-        if (timedOut || !reply) { scanIdStep(); return; } // slave vắng/bus treo — bỏ qua
-        if (reply->error() == QModbusDevice::NoError)
-            emit scanResultEmitted({{QStringLiteral("slave_id"), id},
-                                    {QStringLiteral("found"), true}});
-        scanIdStep();
     });
 }
 
@@ -368,7 +202,6 @@ void TesterWorker::doScanSlavesByAddr(int startAddr, int endAddr, int registersP
 
     const QString reg = ModbusCodec::normalizeRegisterType(registerType);
 
-    m_scanById = false;
     m_scanning = true;
     m_scanStep  = qMax(1, registersPerRead);
     m_scanTotal = (endAddr - startAddr) / m_scanStep + 1;
@@ -397,23 +230,12 @@ void TesterWorker::scanAddrStep() {
     auto *reply = m_client->sendReadRequest(request, m_scanSlave);
     if (!reply) { scanAddrStep(); return; }
 
-    sendAndAwait(reply, kReplyWaitMs, [this, addr](QModbusReply *reply, bool timedOut) {
+    m_awaiter.sendAndAwait(reply, kReplyWaitMs, [this, addr](QModbusReply *reply, bool timedOut) {
         if (timedOut || !reply) { scanAddrStep(); return; }
         if (reply->error() == QModbusDevice::NoError) {
-            QModbusDataUnit unit = reply->result();
-            double raw = 0;
-            if (m_scanRegEnum == QModbusDataUnit::Coils || m_scanRegEnum == QModbusDataUnit::DiscreteInputs) {
-                raw = unit.value(0) ? 1.0 : 0.0;
-            } else {
-                QVector<quint16> regs;
-                for (uint i = 0; i < unit.valueCount(); ++i)
-                    regs << unit.value(i);
-                raw = ModbusCodec::decodeRegisters(regs, m_scanDataType, m_scanDataFormat);
-            }
-            const QString valStr = formatDecodedValue(raw, m_scanDataType);
-            emit scanResultEmitted({{QStringLiteral("address"), addr},
-                                    {QStringLiteral("value"), valStr}});
-            emit scanResultByAddress(addr, valStr);
+            const double raw = ModbusCodec::decodeDataUnit(
+                reply->result(), m_scanDataType, m_scanDataFormat);
+            emit scanResultByAddress(addr, formatDecodedValue(raw, m_scanDataType));
         }
         scanAddrStep();
     });

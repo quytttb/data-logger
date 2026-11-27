@@ -1,11 +1,13 @@
 #pragma once
 #include "data/models/AppConfig.h"
 #include <QSqlDatabase>
-#include <optional>
 
 class AppConfigDao {
 public:
     explicit AppConfigDao(QSqlDatabase db);
+
+    // Sinh một REST bearer token ngẫu nhiên (32 hex chars, không gạch nối).
+    static QString generateRestToken();
 
     // Returns the single config row, or a default-constructed AppConfig if none exists.
     AppConfig load();

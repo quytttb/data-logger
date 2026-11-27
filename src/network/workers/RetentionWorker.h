@@ -3,7 +3,6 @@
 #include <QObject>
 #include <QTimer>
 
-class SensorDataDao;
 class ReportLogDao;
 
 // Chạy trên thread riêng: dọn dẹp định kỳ để tránh đầy đĩa (SD card) trên
@@ -18,10 +17,6 @@ class RetentionWorker : public QObject {
 public:
     explicit RetentionWorker(QObject *parent = nullptr);
 
-signals:
-    void purgeCompleted(int sensorRowsDeleted, int reportsDeleted);
-    void lowDiskSpace(qint64 freeBytes);
-
 public slots:
     void start();
     void stop();
@@ -30,7 +25,6 @@ private slots:
     void purge();
 
 private:
-    int purgeSensorData(SensorDataDao &dao, const QDateTime &cutoff);
     int purgeReportLogs(ReportLogDao &dao, const QDateTime &cutoff);
     void pruneLogFiles(const QDateTime &cutoff);
     void checkDiskSpace();

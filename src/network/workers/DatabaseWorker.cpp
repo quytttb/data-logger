@@ -185,6 +185,5 @@ void DatabaseWorker::flush() {
                 qInfo() << "DatabaseWorker: spill file acknowledged and removed";
             }
         }
-        emit recordsSaved(records.size());
     }
 }

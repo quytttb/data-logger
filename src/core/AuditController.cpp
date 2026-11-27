@@ -5,8 +5,6 @@
 #include "data/db/TimeCodec.h"
 #include "data/repositories/AuditLogDao.h"
 
-#include <QtDebug>
-
 IMPLEMENT_QML_SINGLETON(AuditController)
 
 namespace {
@@ -78,7 +76,6 @@ void AuditController::setFilters(const QString &action, const QString &entity,
     m_result = newResult;
     m_days = newDays;
     m_page = 0;
-    emit filtersChanged();
     refresh();
 }
 

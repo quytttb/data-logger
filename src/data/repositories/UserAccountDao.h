@@ -18,9 +18,6 @@ public:
     // Insert và gán user.id. Trả false nếu username trùng (UNIQUE NOCASE).
     bool insert(UserAccount &user);
 
-    // Cập nhật hồ sơ + trạng thái + hash hiện tại. Không dùng cho đổi mật khẩu
-    // riêng lẻ (xem updatePasswordHash).
-    bool update(const UserAccount &user);
     bool updatePasswordHash(int id, const QString &hash, bool mustChangePassword);
     bool setActive(int id, bool active);
     bool setRole(int id, UserRole role);

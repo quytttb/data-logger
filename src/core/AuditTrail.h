@@ -7,8 +7,11 @@
 #include <QString>
 #include <QVariant>
 
+#include <functional>
 #include <initializer_list>
 #include <utility>
+
+enum class Permission;
 
 // Ghi audit log cho thao tác người dùng trên kiosk.
 //
@@ -49,6 +52,15 @@ bool append(QSqlDatabase &db, AuditLogEntry &entry);
 // Ghi sự kiện độc lập (đăng nhập/đăng xuất, bị từ chối quyền). Tự mở
 // connection riêng; lỗi chỉ cảnh báo và trả false, không làm hỏng luồng chính.
 bool appendStandalone(const AuditLogEntry &entry);
+
+// Kiểm tra quyền; nếu bị từ chối thì ghi nhận AuditResult::Denied độc lập và
+// trả false để caller thông báo UI/dừng thao tác.
+bool checkOrRecordDenied(Permission permission, const QString &action, const QString &entity,
+                         const QString &reason, const QString &entityId = QString());
+
+// Bọc thao tác DB + ghi audit trong một transaction: rollback nếu work() trả
+// false hoặc commit lỗi.
+bool runWithAudit(QSqlDatabase &db, const std::function<bool(QSqlDatabase &)> &work);
 
 // {"changes": {"<field>": {"from": ..., "to": ...}}} — bỏ cặp không đổi.
 QJsonObject changes(std::initializer_list<Change> items);

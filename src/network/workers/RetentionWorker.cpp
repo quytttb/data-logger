@@ -4,7 +4,6 @@
 #include "data/repositories/SensorDataDao.h"
 #include "data/repositories/ReportLogDao.h"
 #include "utils/system/AppPaths.h"
-#include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
 #include <QSqlQuery>
@@ -40,7 +39,7 @@ void RetentionWorker::purge() {
         ScopedDbConnection db;
         if (db.get().isOpen()) {
             SensorDataDao sdDao(db);
-            sensorRows = purgeSensorData(sdDao, now.addDays(-kSensorDataKeepDays));
+            sensorRows = sdDao.deleteOlderThanChunked(now.addDays(-kSensorDataKeepDays), kPurgeChunk);
             ReportLogDao rDao(db);
             reports = purgeReportLogs(rDao, now.addDays(-kReportKeepDays));
             AuditLogDao aDao(db);
@@ -57,11 +56,6 @@ void RetentionWorker::purge() {
     if (sensorRows > 0 || reports > 0 || auditRows > 0)
         qInfo() << "RetentionWorker: purged" << sensorRows << "sensor rows,"
                 << reports << "report logs," << auditRows << "audit rows";
-    emit purgeCompleted(sensorRows, reports);
-}
-
-int RetentionWorker::purgeSensorData(SensorDataDao &dao, const QDateTime &cutoff) {
-    return dao.deleteOlderThanChunked(cutoff, kPurgeChunk);
 }
 
 int RetentionWorker::purgeReportLogs(ReportLogDao &dao, const QDateTime &cutoff) {
@@ -93,7 +87,6 @@ void RetentionWorker::checkDiskSpace() {
             m_lowDiskWarned = true;
             qCritical() << "RetentionWorker: low disk space:" << free << "bytes free in"
                         << info.rootPath();
-            emit lowDiskSpace(free);
         }
     } else {
         m_lowDiskWarned = false;

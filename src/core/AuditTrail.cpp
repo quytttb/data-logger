@@ -59,6 +59,32 @@ bool appendStandalone(const AuditLogEntry &entry)
     return dao.append(copy);
 }
 
+bool checkOrRecordDenied(Permission permission, const QString &action, const QString &entity,
+                         const QString &reason, const QString &entityId)
+{
+    if (AuthService::authorize(permission))
+        return true;
+    AuditLogEntry e = entry(localActor(), action, entity, entityId, AuditResult::Denied,
+                            snapshot({{QStringLiteral("reason"), reason}}));
+    appendStandalone(e);
+    return false;
+}
+
+bool runWithAudit(QSqlDatabase &db, const std::function<bool(QSqlDatabase &)> &work)
+{
+    if (!db.transaction())
+        return false;
+    if (!work(db)) {
+        db.rollback();
+        return false;
+    }
+    if (!db.commit()) {
+        db.rollback();
+        return false;
+    }
+    return true;
+}
+
 QJsonObject changes(std::initializer_list<Change> items)
 {
     QJsonObject fields;

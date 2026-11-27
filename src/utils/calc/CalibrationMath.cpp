@@ -163,4 +163,20 @@ bool parseCoefficient(const QString &json, double *a, double *b)
     return true;
 }
 
+bool parseLocaleDouble(const QString &text, double *out)
+{
+    if (!out)
+        return false;
+    QString trimmed = text.trimmed();
+    if (trimmed.isEmpty())
+        return false;
+    trimmed.replace(QLatin1Char(','), QLatin1Char('.'));
+    bool ok = false;
+    const double v = trimmed.toDouble(&ok);
+    if (!ok || !std::isfinite(v))
+        return false;
+    *out = v;
+    return true;
+}
+
 } // namespace CalibrationMath

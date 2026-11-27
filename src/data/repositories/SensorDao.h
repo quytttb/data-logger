@@ -20,6 +20,9 @@ public:
     QList<AnalogDigitalLink> linksForAnalog(int analogSensorId);
 
     bool updateTransmission(int id, const QString &sensorSymbol, bool transmitEnabled);
+    bool updateThresholds(int id,
+                          const std::optional<double> &minThreshold,
+                          const std::optional<double> &maxThreshold);
 
 private:
     QSqlDatabase m_db;

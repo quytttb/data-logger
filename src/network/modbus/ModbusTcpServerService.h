@@ -1,11 +1,9 @@
 #pragma once
 #include <QObject>
 #include <QModbusTcpServer>
-#include <QModbusDataUnit>
 #include <QHash>
 #include <QMutex>
 #include <QList>
-#include <QVector>
 #include <QtQmlIntegration/qqmlintegration.h>
 #include "utils/qml/QmlSingleton.h"
 #include "utils/system/AppDefaults.h"
@@ -16,9 +14,7 @@ class ModbusTcpServerService : public QObject {
     QML_ELEMENT
     QML_SINGLETON
     Q_PROPERTY(QString state     READ state     NOTIFY stateChanged)
-    Q_PROPERTY(bool isListening  READ isListening NOTIFY stateChanged)
     Q_PROPERTY(QString lastError READ lastError NOTIFY lastErrorChanged)
-    Q_PROPERTY(QString listeningEndpoint READ listeningEndpoint NOTIFY stateChanged)
 
 public:
     static inline const QString STATE_STOPPED   = QStringLiteral("stopped");
@@ -34,12 +30,8 @@ public:
     QString state()             const { return m_state; }
     bool    isListening()       const { return m_state == STATE_LISTENING; }
     QString lastError()         const { return m_lastError; }
-    QString listeningEndpoint() const;
-
-    Q_INVOKABLE QString primaryIp() const;
 
     void setSensorMap(const QList<int> &sensorIds);
-    void clearSensorMap();
     void setDiDoMap(const QHash<int,int> &diMap, const QHash<int,int> &doMap);
     void updateValue(int sensorId, float value, quint16 statusCode, bool alarm = false);
     void updateDi(int sensorId, bool state);
@@ -53,8 +45,6 @@ public:
     // TT10 status code values written to the v2 sensor status register (HR+4).
     // 0="00" đang đo, 1="01" hiệu chuẩn, 2="02" báo lỗi thiết bị,
     // 3="03" maintenance, 0xFFFF = empty / stale (không có dữ liệu).
-    static constexpr quint16 kStatusOk     = 0;   // "00"
-    static constexpr quint16 kStatusCalib  = 1;   // "01"
     static constexpr quint16 kStatusErr    = 2;   // "02"
     static constexpr quint16 kStatusMaint  = 3;   // "03"
     static constexpr quint16 kStatusEmpty  = 0xFFFF; // "" stale/no data
@@ -77,21 +67,17 @@ private:
     // (data map is owned by m_server)
     QMutex             m_mutex;
 
-    static inline const QString kDefaultBind    = AppDefaults::bindAnyIPv4;
-    static constexpr int        kDefaultPort    = AppDefaults::modbusTcpPort;
-    static constexpr int        kDefaultUnitId  = AppDefaults::modbusTcpUnitId;
-
-    QString m_bind = kDefaultBind;
-    int     m_port = kDefaultPort;
-    int     m_unitId = kDefaultUnitId;
+    QString m_bind = AppDefaults::bindAnyIPv4;
+    int     m_port = AppDefaults::modbusTcpPort;
+    int     m_unitId = AppDefaults::modbusTcpUnitId;
     QString m_state = STATE_STOPPED;
     QString m_lastError;
 
     QHash<int, int> m_sensorSlots; // sensor_id → slot index
     QHash<int, int> m_diMap;
     QHash<int, int> m_doMap;
-    QList<bool>     m_diBits;
-    QList<bool>     m_doBits;
+    int             m_diCount = 0;
+    int             m_doCount = 0;
 
     static constexpr int kHrTotal     = 1024;
     static constexpr int kSensorBase  = 10;

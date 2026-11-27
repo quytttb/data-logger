@@ -1,7 +1,7 @@
 #include "ReportLogDao.h"
+#include "data/db/SqlBind.h"
 #include <QSqlQuery>
 #include <QSqlRecord>
-#include <QSqlError>
 
 ReportLogDao::ReportLogDao(QSqlDatabase db) : m_db(std::move(db)) {}
 
@@ -12,17 +12,15 @@ ReportLog ReportLogDao::rowToLog(const QSqlRecord &r) {
     l.remotePath = r.value("remote_path").toString();
     l.status     = r.value("status").toString();
     l.retryCount = r.value("retry_count").toInt();
-    l.createdAt  = QDateTime::fromString(r.value("created_at").toString(), Qt::ISODate);
-    l.updatedAt  = QDateTime::fromString(r.value("updated_at").toString(), Qt::ISODate);
     return l;
 }
 
 bool ReportLogDao::insert(ReportLog &log) {
     QSqlQuery q(m_db);
     q.prepare("INSERT INTO report_log (file_path, remote_path, status) VALUES (:fp, :rp, :st)");
-    q.bindValue(":fp", log.filePath);
-    q.bindValue(":rp", log.remotePath);
-    q.bindValue(":st", log.status);
+    q.bindValue(":fp", SqlBind::nonNullText(log.filePath));
+    q.bindValue(":rp", SqlBind::nonNullText(log.remotePath));
+    q.bindValue(":st", SqlBind::nonNullText(log.status));
     if (!q.exec()) return false;
     log.id = q.lastInsertId().toInt();
     return true;
@@ -50,12 +48,6 @@ QList<ReportLog> ReportLogDao::loadPending(int maxRetry) {
     while (q.next())
         result.append(rowToLog(q.record()));
     return result;
-}
-
-bool ReportLogDao::resetFailedRetries() {
-    QSqlQuery q(m_db);
-    q.exec("UPDATE report_log SET retry_count=0 WHERE status='failed'");
-    return !q.lastError().isValid();
 }
 
 QList<ReportLog> ReportLogDao::loadOlderThan(const QDateTime &cutoff, int limit) {

@@ -38,15 +38,12 @@ class AuthService : public QObject {
     Q_PROPERTY(bool locked READ locked NOTIFY sessionChanged)
     Q_PROPERTY(bool firstRun READ firstRun NOTIFY firstRunChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
-    Q_PROPERTY(int userCount READ userCount NOTIFY usersChanged)
     Q_PROPERTY(QString currentUsername READ currentUsername NOTIFY sessionChanged)
     Q_PROPERTY(QString currentDisplayName READ currentDisplayName NOTIFY sessionChanged)
-    Q_PROPERTY(QString currentRole READ currentRole NOTIFY sessionChanged)
     Q_PROPERTY(bool mustChangePassword READ mustChangePassword NOTIFY sessionChanged)
 
     // Quyền dùng cho binding QML (ẩn/disable nút). Backend vẫn kiểm tra lại
     // tại điểm thực thi — không tin QML.
-    Q_PROPERTY(bool canViewData READ canViewData NOTIFY sessionChanged)
     Q_PROPERTY(bool canRunTester READ canRunTester NOTIFY sessionChanged)
     Q_PROPERTY(bool canCalibrate READ canCalibrate NOTIFY sessionChanged)
     Q_PROPERTY(bool canConfigureSensors READ canConfigureSensors NOTIFY sessionChanged)
@@ -88,15 +85,13 @@ public:
     // instance — mọi write path trong app đều chạy sau khi main tạo service.
     static bool authorize(Permission permission);
 
-    // Chính sách mật khẩu dùng chung cho UI và backend.
-    Q_INVOKABLE QString passwordPolicyError(const QString &username,
-                                            const QString &password) const;
+    // Chính sách mật khẩu dùng chung cho backend.
     static QString validatePassword(const QString &username, const QString &password);
 
     Q_INVOKABLE void login(const QString &username, const QString &password);
     Q_INVOKABLE void unlock(const QString &password);
     Q_INVOKABLE void logout();
-    Q_INVOKABLE void lock();
+    void lock();
 
     // Lần chạy đầu tiên: tạo admin duy nhất khi DB chưa có tài khoản.
     Q_INVOKABLE void createFirstAdmin(const QString &username, const QString &displayName,
@@ -108,8 +103,6 @@ public:
                                 const QString &confirm);
     Q_INVOKABLE void resetPassword(int userId, const QString &newPassword,
                                    const QString &confirm);
-    Q_INVOKABLE bool setUserActive(int userId, bool active);
-    Q_INVOKABLE bool setUserRole(int userId, const QString &role);
     Q_INVOKABLE bool updateUser(int userId, const QString &displayName,
                                 const QString &role, bool active);
     Q_INVOKABLE bool deleteUser(int userId);
@@ -117,7 +110,7 @@ public:
     Q_INVOKABLE void refreshUsers();
 
     // Gọi khi có thao tác người dùng (event filter toàn cục tự làm việc này).
-    Q_INVOKABLE void notifyActivity();
+    void notifyActivity();
 
 signals:
     void sessionChanged();
@@ -140,7 +133,6 @@ private:
             ResetPassword,
         } kind = Kind::Login;
         bool ok = false;
-        QString errorTitle;
         QString error;
         QString success;
         UserAccount user;

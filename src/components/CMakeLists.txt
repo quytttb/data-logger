@@ -13,7 +13,6 @@ qt_add_qml_module(datalogger_components
         shell/TrendingTaskBar.qml
         shell/TrendingFilterDialog.qml
         shell/ModbusTesterTaskBar.qml
-        shell/ThemedTabButton.qml
         layout/MessagePopup.qml
         sensor/SensorConfigForm.qml
         sensor/SensorBasicTab.qml
@@ -23,7 +22,6 @@ qt_add_qml_module(datalogger_components
     DEPENDENCIES
         LoggerKit.Theme
         LoggerKit.Components
-        datalogger_theme
         datalogger_core
         datalogger_network
 )

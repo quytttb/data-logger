@@ -3,6 +3,7 @@
 #include <QList>
 #include <QSqlDatabase>
 #include <QStringList>
+#include <QVariantMap>
 
 // Ghi và truy vấn audit_log.
 //

@@ -62,18 +62,6 @@ inline QString normalizeAlias(const QString &tz)
     return tz;
 }
 
-// Index of an IANA id in entries() (-1 when absent).
-inline int indexOf(const QString &iana)
-{
-    const QString norm = normalizeAlias(iana);
-    const auto list = entries();
-    for (int i = 0; i < list.size(); ++i) {
-        if (list[i].second == norm)
-            return i;
-    }
-    return -1;
-}
-
 // Dropdown display label. entries().first stays the legacy DB label (used by
 // the UTC+7 migration); the dropdown gets a more precise label so "UTC+7" and
 // the Vietnam named zone are not ambiguous.

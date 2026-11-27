@@ -119,8 +119,8 @@ QString aesEncrypt(const QString &plain)
 
     const QByteArray pt = plain.toUtf8();
 
-    QVector<unsigned char> iv(kIvBytes);
-    if (RAND_bytes(iv.data(), kIvBytes) != 1) {
+    unsigned char iv[kIvBytes];
+    if (RAND_bytes(iv, kIvBytes) != 1) {
         markDegraded("RAND_bytes failed for IV");
         return legacyEncrypt(plain);
     }
@@ -142,7 +142,7 @@ QString aesEncrypt(const QString &plain)
             break;
         if (EVP_EncryptInit_ex(ctx, nullptr, nullptr,
                                reinterpret_cast<const unsigned char *>(key.constData()),
-                               iv.data()) != 1)
+                               iv) != 1)
             break;
 
         QByteArray ct(pt.size() + EVP_MAX_BLOCK_LENGTH, Qt::Uninitialized);
@@ -158,14 +158,14 @@ QString aesEncrypt(const QString &plain)
         total += outLen;
         ct.truncate(total);
 
-        QVector<unsigned char> tag(kTagBytes);
-        if (EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_GET_TAG, kTagBytes, tag.data()) != 1)
+        unsigned char tag[kTagBytes];
+        if (EVP_CIPHER_CTX_ctrl(ctx, EVP_CTRL_GCM_GET_TAG, kTagBytes, tag) != 1)
             break;
 
         // Layout: iv || ciphertext || tag
-        result = QByteArray(reinterpret_cast<const char *>(iv.data()), kIvBytes);
+        result = QByteArray(reinterpret_cast<const char *>(iv), kIvBytes);
         result += ct;
-        result += QByteArray(reinterpret_cast<const char *>(tag.data()), kTagBytes);
+        result += QByteArray(reinterpret_cast<const char *>(tag), kTagBytes);
         ok = true;
     } while (false);
 
@@ -242,7 +242,7 @@ QString decrypt(const QString &cipher)
 {
     if (cipher.isEmpty())
         return {};
-    if (cipher.startsWith(QLatin1String(kEncPrefix))) {
+    if (isEncrypted(cipher)) {
         const QByteArray blob = QByteArray::fromBase64(
             cipher.mid(QLatin1String(kEncPrefix).size()).toLatin1());
         const QString pt = aesDecrypt(blob);

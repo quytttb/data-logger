@@ -35,7 +35,6 @@ public:
         DecimalsRole,
         SensorTypeRole,
         ActiveRole,
-        DiTypeRole,
         SensorSymbolRole,
         DisplayNameRole,
         TransmitEnabledRole,

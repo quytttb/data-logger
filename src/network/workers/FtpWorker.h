@@ -2,10 +2,10 @@
 #include <QObject>
 #include <QTimer>
 #include <QMutex>
+#include "utils/system/AppDefaults.h"
 
-// Picks up pending report files from the ReportLog table and uploads them
-// Uploads generated report files to FTP on a schedule (via FtpClient —
-// Qt 6 QNAM has no ftp:// backend).
+// Lấy các báo cáo đang chờ từ ReportLog và upload lên FTP định kỳ
+// (dùng FtpClient vì Qt 6 QNAM không còn backend ftp://).
 class FtpWorker : public QObject {
     Q_OBJECT
 
@@ -23,7 +23,7 @@ public slots:
     void stop();
 
 signals:
-    void workerHeartbeat(QString workerName);
+    void heartbeat(QString workerName);
     void uploadSuccess(QString localPath, QString remotePath);
     void uploadFailed(QString localPath, QString error);
     void workerStopped();
@@ -41,11 +41,9 @@ private:
     QTimer *m_tickTimer = nullptr;
     QTimer *m_heartbeatTimer = nullptr;
 
-    static constexpr int kDefaultPort = 21;  // FTP control port
-
     mutable QMutex m_cfgMutex;
     QString m_address;
-    int     m_port = kDefaultPort;
+    int     m_port = AppDefaults::ftpPort;
     QString m_username;
     QString m_password;
     QString m_remotePath;

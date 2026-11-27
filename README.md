@@ -13,7 +13,7 @@
 | **Backend** | C++20 |
 | **Giao diện (UI)** | Qt 6.11 + QML (Qt Quick Controls 2 Material) |
 | **Cơ sở dữ liệu** | SQLite 3 (WAL) — `QSqlDatabase` |
-| **Giao thức công nghiệp** | Modbus RTU — `QModbusRtuSerialClient`; Modbus TCP Server — `QModbusTcpServer` |
+| **Giao thức công nghiệp** | Modbus RTU client — `QModbusRtuSerialClient`; Modbus TCP Server — `QModbusTcpServer` (chưa có TCP client, xem [`docs/plan/`](docs/plan/)) |
 | **REST API** | `QHttpServer` (Qt HTTP Server) |
 | **Build** | CMake 3.16+ với `qt_standard_project_setup` / `qt_add_qml_module` |
 | **CI/CD** | GitHub Actions — build C++ + Qt apt on `ubuntu-latest` |
@@ -28,13 +28,14 @@ src/
 ├── components/    # QML tái sử dụng (shell/, layout/, sensor/)
 ├── core/          # Controllers + QML models
 ├── data/          # SQLite, models, repositories
-├── network/       # Modbus RTU/TCP, REST API, workers
-├── theme/         # Theme singleton (Material 3)
-└── utils/         # AppPaths, Crypto, Formula, …
-resources/         # Icons, app icon
+├── network/       # Modbus RTU client, TCP server, REST API, workers
+└── utils/         # AppPaths, Crypto, Formula, ModbusCodec, …
+
+shared/logger-ui-kit/   # Theme + component M3 dùng chung với Central (submodule)
+resources/              # Icons, app icon
 ```
 
-Build layers (CMake): `utils → data → network → core → theme → components → app`
+Build layers (CMake): `utils → data → network → core → components → app`
 
 ---
 
@@ -96,6 +97,20 @@ Nếu build với Qt từ apt thì không cần `LD_LIBRARY_PATH`.
 
 ---
 
+## Tài liệu
+
+Mục lục đầy đủ: [`docs/README.md`](docs/README.md).
+
+| Tài liệu | Nội dung |
+|---|---|
+| [`docs/tt10-data-format.md`](docs/tt10-data-format.md) | Định dạng file TXT theo TT10 Phụ lục 15 |
+| [`docs/provision-qr-v1.md`](docs/provision-qr-v1.md) | Schema QR ghép nối với Central |
+| [`docs/plan/`](docs/plan/) | Plan + TODO đang triển khai |
+| [`docs/walkthrough/`](docs/walkthrough/) | Nhật ký thực thi, bằng chứng lỗi |
+| [`AGENTS.md`](AGENTS.md) | Quy tắc bắt buộc khi implement |
+
+---
+
 ## Modbus TCP Server
 
 Xuất dữ liệu realtime cho hệ tập trung (SCADA / Central App):
@@ -146,8 +161,8 @@ Bật trong **Settings → Connection → HTTP REST Server**.
 | Method | Path | Auth | Mục đích |
 |--------|------|------|----------|
 | GET | `/api/v1/readings` | Bearer | Snapshot giá trị cảm biến hiện tại |
-| GET | `/api/v1/config` | Bearer | Đọc cấu hình (gồm cả cấu hình từng cảm biến) |
-| POST | `/api/v1/config` | Bearer | Cập nhật cấu hình từ xa (chỉ các trường app-config) |
+| GET | `/api/v1/config` | Bearer | Đọc cấu hình trạm + catalog cảm biến (gồm ngưỡng ANALOG) trong một snapshot |
+| POST | `/api/v1/config` | Bearer | Cập nhật app-config và/hoặc patch ngưỡng `config.sensors[]` theo `expected_revision` |
 | GET | `/api/v1/health` | **None** | Kiểm tra sức khỏe hệ thống (version, uptime, modbus, crypto) |
 
 **Rate limit**: 10 yêu cầu/giây per IP → `429 Too Many Requests` (không khóa IP).
@@ -159,30 +174,71 @@ TOKEN="<bearer-token-từ-UI>"
 curl http://<ip_logger>:8080/api/v1/readings -H "Authorization: Bearer $TOKEN"
 ```
 
-### `GET /api/v1/config` — response
+### `GET /api/v1/config` & `POST /api/v1/config`
 
-data-logger (edge) là **Source of Truth** cho cấu hình cảm biến. Mảng `sensors[]`
-được Central App đọc **read-only** (ví dụ `decimals` — số chữ số thập phân hiển thị).
-`POST /api/v1/config` **không** ghi các trường cảm biến (decimals sửa tại edge).
+data-logger (edge) là **Source of Truth** cho cấu hình và ngưỡng cảnh báo cảm biến.
+`GET /api/v1/config` đọc `revision` và danh sách `sensors[]` trong cùng một snapshot
+transaction, bật `thresholds_writable: true`, và xuất `min_threshold` / `max_threshold`
+(`null` khi chưa đặt) cho từng cảm biến `ANALOG`.
+
+`POST /api/v1/config` hỗ trợ envelope v1 (`api_version: 1`, `request_id`,
+`expected_revision`, `config`) để cập nhật app-config và/hoặc patch ngưỡng
+`config.sensors[]` (`sensor_id`, `min_threshold`, `max_threshold`). Lệch
+`expected_revision` trả `409 Conflict`; ID không hợp lệ, `min >= max` sau khi
+ghép hoặc dư khóa trả `422 Unprocessable Entity` và rollback toàn bộ. Các trường
+cảm biến khác (`decimals`, hệ số hiệu chuẩn, liên kết DI/DO) chỉ sửa tại edge.
+Đường POST phẳng cũ chỉ dành cho app-config và không ghi ngưỡng.
+
+**Central Logger chỉ đọc**: từ bản Central `e6b0fcc`, Central dùng
+`GET /api/v1/config` khi Add/Reload và đọc live bằng Modbus FC03/FC02/FC01; Save
+trong Central chỉ ghi cài đặt theo dõi của Central. Central **không** gửi POST và
+bỏ qua `thresholds_writable` (edge vẫn trả `true` để tương thích client khác).
+Endpoint POST, token, phân quyền và schema DB của edge **không đổi** — vẫn dành
+cho client khác đang phụ thuộc đường ghi. Cấu hình và ngưỡng vẫn được sửa trực
+tiếp tại kiosk; edge tiếp tục là Source of Truth.
+
+Với cảm biến `DI` active, `sensors[]` bổ sung (additive) `analog_ids` (mảng ID
+analog active đang gắn, theo thứ tự link), `parent_id` (analog đầu tiên) và
+`di_type` (mã TT10 lấy từ link của `parent_id`; vắng khi chưa có link/mã). Central
+cũ bỏ qua các khóa này; Central mới dùng để ghép nhãn attach-DI và mã TT10.
 
 ```json
 {
+  "ok": true,
+  "revision": 12,
+  "thresholds_writable": true,
   "station_code": "DL-001",
   "station_name": "Data Logger",
   "poll_interval": 3,
   "serial_port": "/dev/ttyUSB0",
   "serial_baudrate": 9600,
-  "config_revision": 12,
   "sensors": [
     {
-      "id": 1,
+      "sensor_id": 1,
       "name": "Nhiệt độ",
       "unit": "°C",
       "sensor_type": "ANALOG",
       "decimals": 2,
       "report_index": 0,
+      "active": true,
       "slave_id": 1,
-      "register_address": 0
+      "register_address": 0,
+      "min_threshold": 0.0,
+      "max_threshold": 45.0
+    },
+    {
+      "sensor_id": 7,
+      "name": "Bơm lỗi",
+      "unit": "",
+      "sensor_type": "DI",
+      "decimals": 4,
+      "report_index": 7,
+      "active": true,
+      "slave_id": 1,
+      "register_address": 3,
+      "analog_ids": [1],
+      "parent_id": 1,
+      "di_type": "02"
     }
   ]
 }
@@ -190,8 +246,8 @@ data-logger (edge) là **Source of Truth** cho cấu hình cảm biến. Mảng 
 
 Khóa join với dữ liệu Modbus của edge:
 
-- **ANALOG**: `sensors[].id` **==** `sensor_id` trên wire FC03 (cùng là primary key DB). Central
-  gắn live value + `decimals` + history theo khóa này.
+- **ANALOG**: `sensors[].sensor_id` **==** `sensor_id` trên wire FC03 (cùng là primary key DB). Central
+  gắn live value + `decimals` + ngưỡng + history theo khóa này.
 - **DI/DO**: map theo **bit index** của FC02/FC01, bằng `sensors[].register_address`.
   (`decimals` không áp dụng cho DI/DO — hiển thị ON/OFF.)
 

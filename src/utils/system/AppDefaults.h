@@ -9,8 +9,6 @@ namespace AppDefaults {
 inline const QString stationName = QStringLiteral("Data Logger");
 inline const QString timeFormat = QStringLiteral("HH:mm:ss");
 inline const QString dateFormat = QStringLiteral("dd/MM/yyyy");
-inline const QString uiTimeFormat = QStringLiteral("HH:mm:ss");
-inline const QString uiDateFormat = QStringLiteral("dd/MM/yyyy");
 // Không hardcode UTC+7: image Raspberry Pi có thể được cài với timezone khác.
 inline QString systemTimezone() { return QTimeZone::systemTimeZoneId(); }
 inline const QString timezone = systemTimezone();

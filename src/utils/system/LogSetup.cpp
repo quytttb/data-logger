@@ -1,11 +1,9 @@
 #include "LogSetup.h"
-#include <QLoggingCategory>
 #include <QFile>
-#include <QFileInfo>
 #include <QDir>
-#include <QString>
 #include <QDateTime>
 #include <QtDebug>
+#include <cstdio>
 #include <mutex>
 
 namespace {

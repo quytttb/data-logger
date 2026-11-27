@@ -1,32 +1,25 @@
 #include "RestApiService.h"
 #include "RestConfigUpdater.h"
-#include "utils/network/LanIp.h"
 #include "data/db/Database.h"
-#include "data/repositories/AppConfigDao.h"
-#include "data/repositories/SensorDao.h"
+#include <QCryptographicHash>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QJsonArray>
 #include <QHostAddress>
 #include <QMutexLocker>
 #include <QDateTime>
 #include <QDebug>
-#include <QQmlEngine>
-#include <QJSEngine>
-#include <QTcpServer>
-
-#include <cstring>
 
 IMPLEMENT_QML_SINGLETON(RestApiService)
 
 namespace {
 
-// Constant-time comparison to avoid leaking the token prefix via timing.
+// Constant-time comparison over fixed-length digests to avoid leaking length or prefix via timing.
 bool timingSafeEquals(const QByteArray &a, const QByteArray &b) {
-    if (a.size() != b.size()) return false;
+    const QByteArray ha = QCryptographicHash::hash(a, QCryptographicHash::Sha256);
+    const QByteArray hb = QCryptographicHash::hash(b, QCryptographicHash::Sha256);
     unsigned char diff = 0;
-    for (int i = 0; i < a.size(); ++i)
-        diff |= static_cast<unsigned char>(a.at(i) ^ b.at(i));
+    for (qsizetype i = 0; i < ha.size(); ++i)
+        diff |= static_cast<unsigned char>(ha.at(i) ^ hb.at(i));
     return diff == 0;
 }
 
@@ -54,17 +47,18 @@ void RestApiService::start(const QString &bind, int port, const QString &token) 
     // khi REST config thay đổi bind/port (đặc biệt sau POST /api/v1/config).
     if (isListening()) stop();
 
-    m_bind  = bind.isEmpty() ? kDefaultBind : bind;
+    m_bind  = bind.isEmpty() ? AppDefaults::bindAnyIPv4 : bind;
     m_port  = port;
     setToken(token);
 
     m_tcpServer = new QTcpServer(this);
-    QHostAddress addr = (m_bind == kDefaultBind) ? QHostAddress::Any : QHostAddress(m_bind);
+    QHostAddress addr = (m_bind == AppDefaults::bindAnyIPv4) ? QHostAddress::Any : QHostAddress(m_bind);
     if (!m_tcpServer->listen(addr, quint16(m_port))) {
         setState(STATE_ERROR, QStringLiteral("Cannot bind %1:%2").arg(m_bind).arg(m_port));
         qCritical() << "RestApiService: cannot listen on" << m_bind << m_port;
         return;
     }
+    m_port = static_cast<int>(m_tcpServer->serverPort());
 
     m_server = new QHttpServer(this);
     m_server->bind(m_tcpServer);
@@ -75,29 +69,39 @@ void RestApiService::start(const QString &bind, int port, const QString &token) 
 }
 
 void RestApiService::stop() {
-    // Xóa đồng bộ (không deleteLater) để socket đóng ngay và port có thể bind lại.
-    if (m_server)    { delete m_server;    m_server    = nullptr; }
-    if (m_tcpServer) { m_tcpServer->close(); delete m_tcpServer; m_tcpServer = nullptr; }
+    // QHttpServer::bind() reparents m_tcpServer into m_server; đóng socket trước
+    // rồi dùng QPointer để không giải phóng hai lần sau khi xóa m_server.
+    if (m_tcpServer)
+        m_tcpServer->close();
+    if (m_server) {
+        delete m_server;
+        m_server = nullptr;
+    }
+    if (m_tcpServer) {
+        delete m_tcpServer;
+        m_tcpServer = nullptr;
+    }
     setState(STATE_STOPPED);
 }
 
-QString RestApiService::listeningEndpoint() const {
-    if (!isListening()) return {};
-    return QStringLiteral("%1:%2").arg(m_bind).arg(m_port);
-}
-
-QString RestApiService::primaryIp() const {
-    return LanIp::primaryLanIp();
-}
-
-bool RestApiService::checkAuth(const QHttpServerRequest &req) const {
+RestApiService::AuthStatus RestApiService::checkAuthStatus(const QHttpServerRequest &req) const {
     QMutexLocker lock(&m_mutex);
     // SECURITY: with no token configured the endpoint must be closed, not open —
     // otherwise anyone on the LAN can read/modify the device config.
-    if (m_token.isEmpty()) return false;
+    if (m_token.isEmpty()) return AuthStatus::TokenNotConfigured;
     const QByteArray provided = req.value("Authorization");
-    const QByteArray expected = QStringLiteral("Bearer %1").arg(m_token).toLatin1();
-    return timingSafeEquals(provided, expected);
+    const QByteArray expected = QStringLiteral("Bearer %1").arg(m_token).toUtf8();
+    return timingSafeEquals(provided, expected) ? AuthStatus::Ok : AuthStatus::InvalidToken;
+}
+
+QHttpServerResponse RestApiService::unauthorizedResponse(AuthStatus status) {
+    const QString detail = (status == AuthStatus::TokenNotConfigured)
+        ? QStringLiteral("REST token not configured")
+        : QStringLiteral("Invalid bearer token");
+    return QHttpServerResponse(
+        QJsonObject{{QStringLiteral("error"), QStringLiteral("Unauthorized")},
+                    {QStringLiteral("detail"), detail}},
+        QHttpServerResponse::StatusCode::Unauthorized);
 }
 
 bool RestApiService::checkRateLimit(const QString &ip) {
@@ -116,14 +120,28 @@ bool RestApiService::checkRateLimit(const QString &ip) {
     return ++bucket.second <= kRateLimitPerSec;
 }
 
+std::optional<QHttpServerResponse> RestApiService::guardRequest(
+    const QHttpServerRequest &req, bool requireAuth)
+{
+    if (!checkRateLimit(req.remoteAddress().toString())) {
+        return QHttpServerResponse(
+            R"({"error":"Too Many Requests","detail":"Rate limit exceeded"})",
+            QHttpServerResponse::StatusCode::TooManyRequests);
+    }
+    if (requireAuth) {
+        if (const auto auth = checkAuthStatus(req); auth != AuthStatus::Ok)
+            return unauthorizedResponse(auth);
+    }
+    return std::nullopt;
+}
+
 void RestApiService::setupRoutes() {
     // GET /api/v1/health — KHÔNG cần auth (Central Logger + agent debug gọi
     // nhanh không cần token). Chỉ trả thông tin tối thiểu, không lộ secret.
     m_server->route("/api/v1/health", QHttpServerRequest::Method::Get,
         [this](const QHttpServerRequest &req) -> QHttpServerResponse {
-            if (!checkRateLimit(req.remoteAddress().toString()))
-                return QHttpServerResponse(R"({"error":"Too Many Requests"})",
-                                           QHttpServerResponse::StatusCode::TooManyRequests);
+            if (auto denied = guardRequest(req, false))
+                return std::move(*denied);
             QVariantMap snapshot;
             {
                 QMutexLocker lock(&m_mutex);
@@ -141,12 +159,8 @@ void RestApiService::setupRoutes() {
     // GET /api/v1/readings
     m_server->route("/api/v1/readings", QHttpServerRequest::Method::Get,
         [this](const QHttpServerRequest &req) -> QHttpServerResponse {
-            if (!checkRateLimit(req.remoteAddress().toString()))
-                return QHttpServerResponse(R"({"error":"Too Many Requests"})",
-                                           QHttpServerResponse::StatusCode::TooManyRequests);
-            if (!checkAuth(req))
-                return QHttpServerResponse(R"({"error":"Unauthorized"})",
-                                           QHttpServerResponse::StatusCode::Unauthorized);
+            if (auto denied = guardRequest(req, true))
+                return std::move(*denied);
             QVariantMap snapshot;
             {
                 QMutexLocker lock(&m_mutex);
@@ -160,51 +174,21 @@ void RestApiService::setupRoutes() {
     // GET /api/v1/config
     m_server->route("/api/v1/config", QHttpServerRequest::Method::Get,
         [this](const QHttpServerRequest &req) -> QHttpServerResponse {
-            if (!checkRateLimit(req.remoteAddress().toString()))
-                return QHttpServerResponse(R"({"error":"Too Many Requests"})",
-                                           QHttpServerResponse::StatusCode::TooManyRequests);
-            if (!checkAuth(req))
-                return QHttpServerResponse(R"({"error":"Unauthorized"})",
-                                           QHttpServerResponse::StatusCode::Unauthorized);
-            ScopedDbConnection db;
-            AppConfigDao dao(db);
-            auto cfg = dao.load();
-            SensorDao sensorDao(db);
-            auto sensors = sensorDao.loadAll();
+            if (auto denied = guardRequest(req, true))
+                return std::move(*denied);
 
             QJsonObject obj;
-            obj["ok"]           = true;
-            // "revision" is the Contract v1 field name consumed by Central Logger.
-            // A value < 0 causes Central to abort saving; default in DB is 1.
-            obj["revision"]     = cfg.configRevision;
-            obj["station_code"] = cfg.stationCode;
-            obj["station_name"] = cfg.stationName;
-            obj["poll_interval"]      = cfg.pollInterval;
-            obj["serial_port"]        = cfg.serialPort;
-            obj["serial_baudrate"]    = cfg.serialBaudrate;
-            obj["modbus_tcp_enabled"] = cfg.modbusTcpEnabled;
-            obj["modbus_tcp_bind"]    = cfg.modbusTcpBind;
-            obj["modbus_tcp_unit_id"] = cfg.modbusTcpUnitId;
-
-            // Per-sensor config. data-logger (edge) is the source of truth;
-            // Central consumes these read-only (e.g. `decimals` display precision).
-            QJsonArray sensorArr;
-            for (const auto &s : sensors) {
-                QJsonObject so;
-                // "sensor_id" matches the Contract v1 field name used by Central Logger.
-                so["sensor_id"]   = s.id;
-                so["name"]        = s.name;
-                so["unit"]        = s.unit;
-                so["sensor_type"] = sensorTypeToString(s.sensorType);
-                so["decimals"]    = s.decimals;
-                so["report_index"]= s.reportIndex;
-                // Modbus identity so Central can join FC03/FC02/FC01 samples:
-                // ANALOG → FC03 sensor_id == id; DI/DO → FC02/FC01 bit index == register_address.
-                so["slave_id"]        = s.slaveId;
-                so["register_address"]= s.registerAddress;
-                sensorArr.append(so);
+            bool ok = false;
+            {
+                ScopedDbConnection db;
+                ok = RestConfigUpdater::buildConfigSnapshot(db.get(), &obj);
             }
-            obj["sensors"] = sensorArr;
+            if (!ok) {
+                return QHttpServerResponse(
+                    QJsonObject{{QStringLiteral("error"), QStringLiteral("Failed to read configuration")},
+                                {QStringLiteral("detail"), QStringLiteral("Failed to read configuration")}},
+                    QHttpServerResponse::StatusCode::InternalServerError);
+            }
 
             QHttpServerResponse resp("application/json",
                                      QJsonDocument(obj).toJson(QJsonDocument::Compact));
@@ -214,12 +198,8 @@ void RestApiService::setupRoutes() {
     // POST /api/v1/config
     m_server->route("/api/v1/config", QHttpServerRequest::Method::Post,
         [this](const QHttpServerRequest &req) -> QHttpServerResponse {
-            if (!checkRateLimit(req.remoteAddress().toString()))
-                return QHttpServerResponse(R"({"error":"Too Many Requests"})",
-                                           QHttpServerResponse::StatusCode::TooManyRequests);
-            if (!checkAuth(req))
-                return QHttpServerResponse(R"({"error":"Unauthorized"})",
-                                           QHttpServerResponse::StatusCode::Unauthorized);
+            if (auto denied = guardRequest(req, true))
+                return std::move(*denied);
 
             QJsonParseError err;
             QJsonDocument doc = QJsonDocument::fromJson(req.body(), &err);
@@ -234,18 +214,34 @@ void RestApiService::setupRoutes() {
                                                    req.remoteAddress().toString());
             } // Đóng connection trước signal: subscriber có thể mở DB cùng thread.
             if (result.status != RestConfigUpdater::Status::Ok) {
-                const auto status = result.status == RestConfigUpdater::Status::BadRequest
-                    ? QHttpServerResponse::StatusCode::BadRequest
-                    : QHttpServerResponse::StatusCode::InternalServerError;
-                return QHttpServerResponse(QJsonObject{{QStringLiteral("error"), result.error}}, status);
+                QHttpServerResponse::StatusCode status =
+                    QHttpServerResponse::StatusCode::InternalServerError;
+                switch (result.status) {
+                case RestConfigUpdater::Status::BadRequest:
+                    status = QHttpServerResponse::StatusCode::BadRequest;
+                    break;
+                case RestConfigUpdater::Status::Conflict:
+                    status = QHttpServerResponse::StatusCode::Conflict;
+                    break;
+                case RestConfigUpdater::Status::UnprocessableEntity:
+                    status = QHttpServerResponse::StatusCode::UnprocessableEntity;
+                    break;
+                default:
+                    status = QHttpServerResponse::StatusCode::InternalServerError;
+                    break;
+                }
+                return QHttpServerResponse(
+                    QJsonObject{{QStringLiteral("error"), result.error},
+                                {QStringLiteral("detail"), result.error}},
+                    status);
             }
 
             emit configApplied(result.revision);
 
             QJsonObject resp;
-            resp["ok"]       = true;
-            // "revision" matches the Contract v1 field name expected by Central Logger.
-            resp["revision"] = result.revision;
+            resp["ok"]               = true;
+            resp["revision"]         = result.revision;
+            resp["applied_revision"] = result.revision;
             return QHttpServerResponse("application/json",
                                        QJsonDocument(resp).toJson(QJsonDocument::Compact));
         });

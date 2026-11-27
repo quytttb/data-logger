@@ -1,12 +1,14 @@
 #include "ProvisionQr.h"
 #include "qrcodegen.hpp"
 #include <QBuffer>
+#include <QByteArray>
 #include <QImage>
 
 using qrcodegen::QrCode;
-using qrcodegen::QrSegment;
 
 namespace ProvisionQr {
+
+namespace {
 
 QByteArray pngBytes(const QString &payload, int pixelSize)
 {
@@ -38,6 +40,8 @@ QByteArray pngBytes(const QString &payload, int pixelSize)
     img.save(&buffer, "PNG");
     return bytes;
 }
+
+} // namespace
 
 QString pngBase64(const QString &payload, int pixelSize)
 {

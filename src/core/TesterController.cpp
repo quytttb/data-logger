@@ -29,12 +29,8 @@ TesterController::TesterController(QObject *parent) : QObject(parent)
 
     connect(m_worker, &TesterWorker::connectionResult,
             this,     &TesterController::onConnectionResult);
-    connect(m_worker, &TesterWorker::readCompleted,
-            this,     &TesterController::onReadCompleted);
     connect(m_worker, &TesterWorker::writeCompleted,
             this,     &TesterController::onWriteCompleted);
-    connect(m_worker, &TesterWorker::scanResultEmitted,
-            this,     &TesterController::onScanResultEmitted);
     connect(m_worker, &TesterWorker::scanResultByAddress,
             this,     &TesterController::onScanResultByAddress);
     connect(m_worker, &TesterWorker::scanProgressUpdated,

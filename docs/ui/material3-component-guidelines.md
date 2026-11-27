@@ -24,7 +24,7 @@ ApplicationWindow (fullscreen kiosk, EGLFS)
 | Màu M3, text, semantic, chart series | `LoggerKit.Theme` → `AppColors` | light/dark qua `ThemeMode.mode`; edge cố định `"dark"` |
 | Metrics, shape, spacing, motion | `LoggerKit.Theme` → `AppTheme` | `buttonHeight = touch ? 48 : 40`, `spacingXS…spacingL` |
 | Typography | `LoggerKit.Theme` → `AppTypography` | |
-| DI/DO indicator colors | `DataLogger.Theme` → `IoColors` | edge-only, không đưa vào kit |
+| DI/DO indicator colors | `LoggerKit.Theme` → `IoColors` | dùng chung với Central |
 
 **Rule:** cấm hardcode màu hex / `font.pixelSize` / spacing số trong views — luôn dùng token.
 Legacy singleton `Theme.*` đã bị xóa; thay bằng `AppColors.*` / `AppTheme.*`.
@@ -45,7 +45,6 @@ Edge-only (`import DataLogger.Components`):
 | `AppSideBar` | Rail điều hướng tab (Monitor/History/Trending/Settings/Tester) |
 | `MainHeaderChrome` | Header + Loader taskbar theo tab hiện tại |
 | `MonitorTaskBar` / `HistoryTaskBar` / `TrendingTaskBar` / `SettingsTaskBar` / `ModbusTesterTaskBar` | Taskbar mỗi tab; Start/Stop dùng `kind: Primary` + `fillColor: AppColors.success/error` |
-| `ThemedTabButton` | Tab button cảm ứng |
 | `MessagePopup` | Popup xác nhận/tin nhắn touch-friendly (thay AlertDialog desktop) |
 | `sensor/*` | `SensorConfigForm`, `SensorBasicTab`, `SensorScalingTab`, `SensorDigitalIOTab`, `ProvisionQrPopup` |
 

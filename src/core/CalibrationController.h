@@ -43,7 +43,5 @@ public:
                                   const QString &note);
 
 signals:
-    // Phát sau khi DB đã đổi để QML làm mới phần đang hiển thị.
-    void changed(int sensorId);
     void messageSent(QString title, QString body);
 };

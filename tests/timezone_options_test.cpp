@@ -3,6 +3,23 @@
 #include <QtTest>
 #include <QCoreApplication>
 
+namespace {
+
+// WIP đã bỏ TimezoneOptions::indexOf (AppDefaultsQml tự tra cứu model);
+// test giữ phép tra cứu cục bộ để khóa ánh xạ bảng mà không phục hồi API cũ.
+int indexOfIana(const QString &iana)
+{
+    const QString norm = TimezoneOptions::normalizeAlias(iana);
+    const auto list = TimezoneOptions::entries();
+    for (int i = 0; i < list.size(); ++i) {
+        if (list.at(i).second == norm)
+            return i;
+    }
+    return -1;
+}
+
+} // namespace
+
 // Bảng timezone là single source of truth cho dropdown Settings,
 // migration DB legacy và lookup index — test khóa số lượng, ánh xạ
 // Etc/GMT đảo dấu và fallback, tránh drift khi thêm/sửa múi giờ.
@@ -20,15 +37,15 @@ private slots:
         QCOMPARE(list.last().first, QStringLiteral("UTC+12"));
         QCOMPARE(list.last().second, QStringLiteral("Etc/GMT-12"));
         // VN kiosk default zone must be present and map to Asia/Ho_Chi_Minh.
-        QCOMPARE(TimezoneOptions::indexOf(QStringLiteral("Asia/Ho_Chi_Minh")), 21);
+        QCOMPARE(indexOfIana(QStringLiteral("Asia/Ho_Chi_Minh")), 21);
     }
 
     void invertedEtcGmtSign()
     {
-        QCOMPARE(TimezoneOptions::indexOf(QStringLiteral("Etc/GMT-7")), 20);
-        QCOMPARE(TimezoneOptions::indexOf(QStringLiteral("Etc/GMT")), 12);
-        QCOMPARE(TimezoneOptions::indexOf(QStringLiteral("Asia/Kolkata")), 18);
-        QCOMPARE(TimezoneOptions::indexOf(QStringLiteral("UTC+7")), -1); // legacy label, không phải IANA
+        QCOMPARE(indexOfIana(QStringLiteral("Etc/GMT-7")), 20);
+        QCOMPARE(indexOfIana(QStringLiteral("Etc/GMT")), 12);
+        QCOMPARE(indexOfIana(QStringLiteral("Asia/Kolkata")), 18);
+        QCOMPARE(indexOfIana(QStringLiteral("UTC+7")), -1); // legacy label, không phải IANA
     }
 
     void utcAliasNormalization()

@@ -1,14 +1,9 @@
 #include "ModbusWorker.h"
 #include "utils/modbus/Formula.h"
 #include "utils/modbus/ModbusCodec.h"
-#include "utils/modbus/ModbusPortGuard.h"
+#include "utils/tt10/Tt10Status.h"
 #include <QModbusDataUnit>
-#include <QModbusReply>
-#include <QSerialPort>
 #include <QDateTime>
-#include <QJsonDocument>
-#include <QJsonObject>
-#include <QThread>
 #include <QtDebug>
 #include <QSet>
 #include <QPair>
@@ -83,13 +78,6 @@ void ModbusWorker::start() {
 
     m_client = new QModbusRtuSerialClient(this);
 
-    // Timer cho reply timeout của async pump (sống trên worker thread).
-    if (!m_replyTimer) {
-        m_replyTimer = new QTimer(this);
-        m_replyTimer->setSingleShot(true);
-        connect(m_replyTimer, &QTimer::timeout, this, &ModbusWorker::onAwaitTimeout);
-    }
-
     m_heartbeatTimer = new QTimer(this);
     m_heartbeatTimer->setInterval(kHeartbeatIntervalMs);
     connect(m_heartbeatTimer, &QTimer::timeout, this, &ModbusWorker::onHeartbeatTimer);
@@ -107,7 +95,7 @@ void ModbusWorker::stop() {
     m_running = false;
     // Hủy await đang treo + xóa queue: mọi continuation kiểm tra m_running
     // nên không chạy tiếp; cùng thread nên tuyệt đối an toàn.
-    abortAwait();
+    m_awaiter.abort();
     m_opQueue.clear();
     m_pumpActive = false;
     if (m_pollTimer)      m_pollTimer->stop();
@@ -163,51 +151,6 @@ void ModbusWorker::opDone() {
     pumpNextOp();
 }
 
-void ModbusWorker::sendAndAwait(QModbusReply *reply, int timeoutMs, ReplyCont cont) {
-    Q_ASSERT(!m_awaitReply);
-    if (!reply) {
-        cont(nullptr, true);
-        return;
-    }
-    // Reply tự deleteLater khi finished — handler chỉ đọc result trong slot.
-    connect(reply, &QModbusReply::finished, reply, &QObject::deleteLater);
-    m_awaitReply = reply;
-    m_awaitCont = std::move(cont);
-    connect(reply, &QModbusReply::finished, this, &ModbusWorker::onAwaitFinished);
-    m_replyTimer->start(timeoutMs);
-}
-
-void ModbusWorker::onAwaitFinished() {
-    auto *reply = qobject_cast<QModbusReply *>(sender());
-    m_replyTimer->stop();
-    auto cont = std::move(m_awaitCont);
-    m_awaitReply = nullptr;
-    m_awaitCont = {};
-    if (!m_running) return; // stop() giữa chừng — drop, pump đã reset
-    cont(reply, false);
-}
-
-void ModbusWorker::onAwaitTimeout() {
-    auto *reply = m_awaitReply;
-    auto cont = std::move(m_awaitCont);
-    m_awaitReply = nullptr;
-    m_awaitCont = {};
-    // Reply có thể finished sau — deleteLater đã gắn lúc gửi nên tự dọn.
-    if (!m_running) return;
-    cont(reply, true);
-}
-
-void ModbusWorker::abortAwait() {
-    if (m_replyTimer) m_replyTimer->stop();
-    if (m_awaitReply) {
-        disconnect(m_awaitReply, &QModbusReply::finished,
-                   this, &ModbusWorker::onAwaitFinished);
-        m_awaitReply->deleteLater();
-        m_awaitReply = nullptr;
-    }
-    m_awaitCont = {};
-}
-
 bool ModbusWorker::acquirePort() {
     if (m_portGuard.has_value()) return true;
     m_portGuard = ModbusPortGuard::Guard::tryLock();
@@ -229,19 +172,12 @@ bool ModbusWorker::connectToPort() {
         return false;
     }
 
-    m_client->setConnectionParameter(QModbusDevice::SerialPortNameParameter, m_port);
-    m_client->setConnectionParameter(QModbusDevice::SerialBaudRateParameter, m_baudrate);
-    m_client->setConnectionParameter(QModbusDevice::SerialDataBitsParameter, m_bytesize);
-    m_client->setConnectionParameter(QModbusDevice::SerialParityParameter,
-        m_parity == "E" ? QSerialPort::EvenParity :
-        m_parity == "O" ? QSerialPort::OddParity  : QSerialPort::NoParity);
-    m_client->setConnectionParameter(QModbusDevice::SerialStopBitsParameter, m_stopbits);
-    m_client->setTimeout(m_timeout);
-    m_client->setNumberOfRetries(1);
+    ModbusRtuHelper::configureRtuClient(m_client, m_port, m_baudrate, m_bytesize,
+                                          m_parity, m_stopbits, m_timeout);
 
     if (m_client->connectDevice()) {
         m_connected = true;
-        m_backoffMs = 1000;
+        m_backoffMs = kInitialBackoffMs;
         emit connectionChanged(true);
         qInfo() << "ModbusWorker: connected to" << m_port;
         // Audit M5: fail-safe policy is configurable. Default (true) forces a
@@ -289,7 +225,7 @@ void ModbusWorker::onPollTimer() {
         m_connected = false;
         emit connectionChanged(false);
         emit modbusError(QStringLiteral("Connection lost on %1").arg(m_port));
-        m_backoffMs = 1000;
+        m_backoffMs = kInitialBackoffMs;
         QTimer::singleShot(m_backoffMs, this, &ModbusWorker::tryReconnect);
         return;
     }
@@ -340,8 +276,8 @@ void ModbusWorker::pollAnalogAsync(const QVariantMap &cfg, OpDone done) {
         done();
         return;
     }
-    sendAndAwait(reply, replyWaitMs(),
-            [this, cfg, sensorId, regEnum, dataType, dataFormat, coeff, done](
+    m_awaiter.sendAndAwait(reply, replyWaitMs(),
+            [this, cfg, sensorId, dataType, dataFormat, coeff, done](
                     QModbusReply *reply, bool timedOut) {
         if (!m_running) return; // stop() giữa chừng — drop, pump đã reset
         if (timedOut || !reply) {
@@ -357,17 +293,7 @@ void ModbusWorker::pollAnalogAsync(const QVariantMap &cfg, OpDone done) {
             return;
         }
 
-        const QModbusDataUnit unit = reply->result();
-        double rawValue = 0.0;
-        if (regEnum == QModbusDataUnit::Coils || regEnum == QModbusDataUnit::DiscreteInputs) {
-            rawValue = unit.value(0) ? 1.0 : 0.0;
-        } else {
-            // Decode 16/32-bit register values
-            QVector<quint16> regs;
-            for (int i = 0; i < unit.valueCount(); ++i)
-                regs.append(unit.value(i));
-            rawValue = ModbusCodec::decodeRegisters(regs, dataType, dataFormat);
-        }
+        double rawValue = ModbusCodec::decodeDataUnit(reply->result(), dataType, dataFormat);
 
         double value = Formula::applyFormula(rawValue, coeff);
         if (!std::isfinite(value))
@@ -397,11 +323,11 @@ void ModbusWorker::pollAnalogAsync(const QVariantMap &cfg, OpDone done) {
         // Converge DO coils (idempotent, chỉ ghi khi khác) rồi đọc DI —
         // giữ đúng thứ tự bản block (updateDoCoils trước readDiStates).
         writeDoChain(buildDoWrites(), 0,
-                [this, cfg, sensorId, value, rawValue, isAlarm, alarmType, done]() {
+                [this, sensorId, value, rawValue, isAlarm, alarmType, done]() {
             if (!m_running) return;
             const QList<QVariantMap> channels = m_digitalIos.value(sensorId);
-            readDiChain(sensorId, channels, 0, {},
-                    [this, cfg, sensorId, value, rawValue, isAlarm, alarmType, done](
+            readDiChain(channels, 0, {},
+                    [this, sensorId, value, rawValue, isAlarm, alarmType, done](
                             QList<QVariantMap> diStates) {
                 if (!m_running) return;
                 QVariantList doStatesList;
@@ -411,14 +337,12 @@ void ModbusWorker::pollAnalogAsync(const QVariantMap &cfg, OpDone done) {
                             {"state", m_doStates.value(ch["id"].toInt(), false)}});
                 }
 
-                QString status = "00";
+                QString status = QStringLiteral("00");
                 for (const auto &di : diStates) {
                     if (di.value("state").toBool()) {
-                        QString dt = di.value("di_type").toString();
-                        if (dt == "02") { status = "02"; break; }
-                        else if (dt == "03" && status != "02") status = "03";
-                        else if (dt == "01" && status != "02" && status != "03") status = "01";
-                        else if (status == "00") status = dt;
+                        status = Tt10Status::pickHigher(status, di.value("di_type").toString());
+                        if (status == QLatin1String("02"))
+                            break;
                     }
                 }
 
@@ -487,7 +411,7 @@ void ModbusWorker::writeDoChain(const QList<DoWrite> &writes, int idx, OpDone do
     unit.setValue(0, w.want ? 1 : 0);
     auto *reply = m_client->sendWriteRequest(unit, w.slaveId);
     if (!reply) { writeDoChain(writes, idx + 1, done); return; } // cũ: continue
-    sendAndAwait(reply, replyWaitMs(),
+    m_awaiter.sendAndAwait(reply, replyWaitMs(),
             [this, writes, idx, done](QModbusReply *reply, bool timedOut) {
         if (!m_running) return;
         if (timedOut || !reply) {
@@ -505,10 +429,9 @@ void ModbusWorker::writeDoChain(const QList<DoWrite> &writes, int idx, OpDone do
     });
 }
 
-void ModbusWorker::readDiChain(int sensorId, const QList<QVariantMap> &channels, int idx,
+void ModbusWorker::readDiChain(const QList<QVariantMap> &channels, int idx,
                                QList<QVariantMap> results,
                                std::function<void(QList<QVariantMap>)> done) {
-    Q_UNUSED(sensorId)
     if (!m_running) return;
     // Bỏ qua kênh không phải DI/inactive (giữ đúng filter bản block).
     while (idx < channels.size()) {
@@ -530,11 +453,11 @@ void ModbusWorker::readDiChain(int sensorId, const QList<QVariantMap> &channels,
     if (!reply) {
         results.append({{"id", ch["id"]}, {"label", ch["label"]},
                         {"di_type", ch["di_type"]}, {"state", QVariant()}});
-        readDiChain(sensorId, channels, idx + 1, results, done);
+        readDiChain(channels, idx + 1, results, done);
         return;
     }
-    sendAndAwait(reply, replyWaitMs(),
-            [this, sensorId, channels, idx, ch, results, done](QModbusReply *reply, bool timedOut) mutable {
+    m_awaiter.sendAndAwait(reply, replyWaitMs(),
+            [this, channels, idx, ch, results, done](QModbusReply *reply, bool timedOut) mutable {
         if (!m_running) return;
         if (timedOut || !reply) {
             // Cũ: break — abort các DI còn lại, trả kết quả đã có.
@@ -547,7 +470,7 @@ void ModbusWorker::readDiChain(int sensorId, const QList<QVariantMap> &channels,
         if (reply->error() == QModbusDevice::NoError) state = reply->result().value(0);
         results.append({{"id", ch["id"]}, {"label", ch.value("label")},
                         {"di_type", ch.value("di_type")}, {"state", state}});
-        readDiChain(sensorId, channels, idx + 1, results, done);
+        readDiChain(channels, idx + 1, results, done);
     });
 }
 
@@ -562,7 +485,7 @@ void ModbusWorker::resetConnectionAfterHang() {
     }
     releasePort(); // cổng thực sự rảnh — Tester có thể lấy trong lúc backoff
     emit connectionChanged(false);
-    m_backoffMs = 1000;
+    m_backoffMs = kInitialBackoffMs;
     if (m_running)
         QTimer::singleShot(m_backoffMs, this, &ModbusWorker::tryReconnect);
 }
@@ -581,7 +504,7 @@ void ModbusWorker::pollStandaloneDiAsync(const QVariantMap &cfg, OpDone done) {
         done();
         return;
     }
-    sendAndAwait(reply, replyWaitMs(),
+    m_awaiter.sendAndAwait(reply, replyWaitMs(),
             [this, sensorId, done](QModbusReply *reply, bool timedOut) {
         if (!m_running) return;
         if (timedOut || !reply) {
@@ -621,7 +544,7 @@ void ModbusWorker::pollStandaloneDoAsync(const QVariantMap &cfg, OpDone done) {
         done();
         return;
     }
-    sendAndAwait(reply, replyWaitMs(),
+    m_awaiter.sendAndAwait(reply, replyWaitMs(),
             [this, sensorId, done](QModbusReply *reply, bool timedOut) {
         if (!m_running) return;
         if (timedOut || !reply) {
@@ -650,42 +573,6 @@ void ModbusWorker::pollStandaloneDoAsync(const QVariantMap &cfg, OpDone done) {
             {"di_states",   QVariantList{}},
         });
         done();
-    });
-}
-
-void ModbusWorker::writeSingleCoil(int sensorId, bool value) {
-    // Q_INVOKABLE từ UI: đưa vào pump FIFO để serialize với poll round
-    // (bản block cũ serialize bằng queued slot tuần tự).
-    enqueueOp([this, sensorId, value]() {
-        if (!m_running) return;
-        if (!m_client || m_client->state() != QModbusDevice::ConnectedState) {
-            qWarning() << "writeSingleCoil: not connected";
-            opDone();
-            return;
-        }
-        for (const auto &cfg : std::as_const(m_sensors)) {
-            if (cfg["id"].toInt() != sensorId)
-                continue;
-            const int slaveId = cfg["slave_id"].toInt();
-            const int address = cfg["register_address"].toInt();
-            QModbusDataUnit unit(QModbusDataUnit::Coils, address, 1);
-            unit.setValue(0, value ? 1 : 0);
-            auto *reply = m_client->sendWriteRequest(unit, slaveId);
-            if (!reply) { opDone(); return; }
-            sendAndAwait(reply, replyWaitMs(),
-                    [this, sensorId, value](QModbusReply *reply, bool timedOut) {
-                if (!m_running) return;
-                if (!timedOut && reply && reply->error() == QModbusDevice::NoError)
-                    m_doStates[sensorId] = value;
-                else if (timedOut || !reply) {
-                    emit modbusError(QStringLiteral("write coil %1 timeout").arg(sensorId));
-                    resetConnectionAfterHang();
-                }
-                opDone();
-            });
-            return;
-        }
-        opDone(); // không tìm thấy sensor
     });
 }
 
@@ -727,7 +614,7 @@ void ModbusWorker::resetWriteAt(const QList<DoWrite> &writes, int idx, OpDone do
         resetWriteAt(writes, idx + 1, done);
         return;
     }
-    sendAndAwait(reply, replyWaitMs(),
+    m_awaiter.sendAndAwait(reply, replyWaitMs(),
             [this, writes, idx, done](QModbusReply *reply, bool timedOut) {
         if (!m_running) return;
         const int doId = writes[idx].doId;

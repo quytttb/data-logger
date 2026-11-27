@@ -1,22 +1,11 @@
 #include "AuditLogDao.h"
+#include "data/db/SqlBind.h"
 #include "data/db/TimeCodec.h"
 
 #include <QSqlError>
 #include <QSqlQuery>
 #include <QSqlRecord>
-#include <QStringList>
-#include <QVariantMap>
 #include <QtDebug>
-
-namespace {
-
-// QString() mặc định là null -> Qt bind thành NULL, vi phạm cột NOT NULL.
-QString textOrEmpty(const QString &value)
-{
-    return value.isNull() ? QStringLiteral("") : value;
-}
-
-} // namespace
 
 AuditLogDao::AuditLogDao(QSqlDatabase db) : m_db(std::move(db)) {}
 
@@ -56,13 +45,12 @@ bool AuditLogDao::append(AuditLogEntry &entry)
              :action, :entity, :entity_id, :result, :detail_json))");
     query.bindValue(QStringLiteral(":occurred_at"), TimeCodec::toDb(entry.occurredAt));
     query.bindValue(QStringLiteral(":actor_kind"), auditActorKindToString(entry.actorKind));
-    query.bindValue(QStringLiteral(":actor_user_id"),
-                    entry.actorUserId > 0 ? QVariant(entry.actorUserId) : QVariant());
-    query.bindValue(QStringLiteral(":actor_username"), textOrEmpty(entry.actorUsername));
-    query.bindValue(QStringLiteral(":actor_display_name"), textOrEmpty(entry.actorDisplayName));
+    query.bindValue(QStringLiteral(":actor_user_id"), SqlBind::positiveIdOrNull(entry.actorUserId));
+    query.bindValue(QStringLiteral(":actor_username"), SqlBind::nonNullText(entry.actorUsername));
+    query.bindValue(QStringLiteral(":actor_display_name"), SqlBind::nonNullText(entry.actorDisplayName));
     query.bindValue(QStringLiteral(":action"), entry.action.trimmed());
-    query.bindValue(QStringLiteral(":entity"), textOrEmpty(entry.entity));
-    query.bindValue(QStringLiteral(":entity_id"), textOrEmpty(entry.entityId));
+    query.bindValue(QStringLiteral(":entity"), SqlBind::nonNullText(entry.entity));
+    query.bindValue(QStringLiteral(":entity_id"), SqlBind::nonNullText(entry.entityId));
     query.bindValue(QStringLiteral(":result"), auditResultToString(entry.result));
     query.bindValue(QStringLiteral(":detail_json"),
                     entry.detailJson.trimmed().isEmpty() ? QStringLiteral("{}") : entry.detailJson);

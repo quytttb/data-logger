@@ -30,6 +30,12 @@ double decodeRegisters(const QVector<quint16> &regs,
                        const QString &dataType,
                        const QString &dataFormat);
 
+// Decode a QModbusDataUnit returned by a Modbus reply (handles both Coils/
+// DiscreteInputs 1-bit values and multi-register numeric values).
+double decodeDataUnit(const QModbusDataUnit &unit,
+                      const QString &dataType,
+                      const QString &dataFormat);
+
 // Encode a numeric value into 16-bit registers according to dataType/format.
 // Đối xứng với decodeRegisters — dùng cho Tester write. Trả rỗng nếu value
 // NaN/Inf hoặc ngoài range của dataType.

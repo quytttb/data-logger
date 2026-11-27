@@ -348,7 +348,7 @@ Item {
                                 }
                             }
 
-                            // ── HTTP REST Server (Remote Config cho Central App) ─────
+                            // ── HTTP REST Server (Central Logger chỉ đọc) ─────
                             ColumnLayout {
                                 Layout.fillWidth: true; Layout.alignment: Qt.AlignTop; spacing: 8
 

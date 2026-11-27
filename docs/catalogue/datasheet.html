@@ -100,7 +100,7 @@
       <div class="ds-box">
         <h3>Giao thức &amp; dịch vụ</h3>
         <table class="spec-table" style="margin-top:2mm">
-          <tr><td>Modbus TCP Server</td><td>Cổng mặc định 5020; register map v1; unit ID cấu hình được.</td></tr>
+          <tr><td>Modbus TCP Server</td><td>Cổng mặc định 5020; register map v2; unit ID cấu hình được.</td></tr>
           <tr><td>REST API</td><td>HTTP, cổng mặc định 8080; Bearer token cho <span class="mono">/readings</span> và <span class="mono">/config</span>; <span class="mono">/health</span> không cần token.</td></tr>
           <tr><td>Giới hạn REST</td><td>10 yêu cầu/giây theo địa chỉ IP; trả <span class="mono">429</span> khi vượt ngưỡng.</td></tr>
           <tr><td>FTP client</td><td>Gửi báo cáo TXT theo lịch; cổng mặc định 21; FTP thường.</td></tr>
@@ -135,7 +135,7 @@
         <ul>
           <li>FTP thường, <b>chưa hỗ trợ SFTP</b> trong phiên bản hiện tại.</li>
           <li>Ảnh vỏ thiết bị trong catalogue là phối cảnh minh họa; không phải ảnh sản phẩm thương mại cuối cùng.</li>
-          <li>Edge là Source of Truth cho cấu hình cảm biến; REST <span class="mono">POST /config</span> chỉ ghi app-config.</li>
+          <li>Edge là Source of Truth cho cấu hình cảm biến; REST <span class="mono">POST /config</span> (envelope v1) cập nhật app-config và/hoặc ngưỡng ANALOG; Central Logger hiện chỉ GET.</li>
           <li>Điều 39.2: truyền chậm nhất 05 phút, GMT+7 và tự truyền bù; cần kiểm thử trên trạm, chưa công bố đã đáp ứng.</li>
         </ul>
       </div>

@@ -3,6 +3,7 @@
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QIcon>
+#include <QFileInfo>
 #include <QFontDatabase>
 #include <QSemaphore>
 #include <QTimer>
@@ -31,7 +32,7 @@
 #include "core/TesterController.h"
 #include "core/ReportController.h"
 #include "core/tt10/SensorSymbols.h"
-#include "core/AppDefaults.h"
+#include "core/AppDefaultsQml.h"
 #include "ThemeSetup.h"
 
 namespace {
@@ -157,8 +158,11 @@ int main(int argc, char *argv[]) {
         return app.exec();
     }
 
-    QString iconPath = AppPaths::appIconPath();
-    if (!iconPath.isEmpty())
+    // WIP đã bỏ AppPaths::appIconPath; giữ hành vi cũ bằng resource cạnh binary.
+    QString iconPath = QCoreApplication::applicationDirPath() + QStringLiteral("/resources/app-icon.png");
+    if (!QFileInfo::exists(iconPath))
+        iconPath = QCoreApplication::applicationDirPath() + QStringLiteral("/resources/app-icon.svg");
+    if (QFileInfo::exists(iconPath))
         app.setWindowIcon(QIcon(iconPath));
 
     auto *modbusTcp   = new ModbusTcpServerService(&app);
@@ -216,7 +220,7 @@ int main(int argc, char *argv[]) {
 
     reportCtrl->setFtpWorker(ftpWorker);
     reportCtrl->setSettingsController(settingsCtrl);
-    QObject::connect(ftpWorker, &FtpWorker::workerHeartbeat,
+    QObject::connect(ftpWorker, &FtpWorker::heartbeat,
                      monitorCtrl, &MonitorController::registerHeartbeat);
 
     // Keep the Monitor dashboard in sync with sensor add/edit/delete.
@@ -303,6 +307,7 @@ int main(int argc, char *argv[]) {
     // in-flight response/connection.
     QObject::connect(restApi, &RestApiService::configApplied, &app, [&](int /*revision*/) {
         settingsCtrl->loadConfig();
+        sensorList->refresh();
         reportCtrl->applyServerConfig();
         monitorCtrl->refreshSensors();
     }, Qt::QueuedConnection);

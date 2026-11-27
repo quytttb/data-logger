@@ -26,7 +26,6 @@ public slots:
     void stop();
 
 signals:
-    void recordsSaved(int count);
     void dbError(QString message);
     void workerStopped();
     void heartbeat(QString workerName);

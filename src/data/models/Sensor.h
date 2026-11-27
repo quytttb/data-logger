@@ -1,6 +1,5 @@
 #pragma once
 #include <QString>
-#include <QDateTime>
 #include <optional>
 
 enum class SensorType { Analog, DI, DO };
@@ -36,7 +35,5 @@ struct Sensor {
     int reportIndex = 0;
     int decimals = 4;
     bool transmitEnabled = false;
-    QString diType;
     bool active = true;
-    QDateTime createdAt;
 };

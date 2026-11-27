@@ -143,7 +143,6 @@ signals:
     void watchdogAlert(QString message);
     void retryStateChanged();
     void messageSent(QString title, QString body);
-    void recordsCommitted(int count);
     // Realtime trending signals
     void newDataPoint(int sensorId, double timestampMs, double value);
     void trendAxesChanged();
@@ -159,7 +158,6 @@ private slots:
     void onModbusStopped();
     void onWorkerAsyncStopped();
     void onDbError(QString msg);
-    void onRecordsSaved(int count);
     void onAlarmChanged(QVariantMap info);
     void readCpuTemp();
     void checkWatchdog();

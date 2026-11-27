@@ -3,10 +3,12 @@
 #include <QHttpServer>
 #include <QHttpServerRequest>
 #include <QHttpServerResponse>
+#include <QPointer>
 #include <QTcpServer>
 #include <QVariantMap>
 #include <QMutex>
 #include <functional>
+#include <optional>
 #include <QtQmlIntegration/qqmlintegration.h>
 #include "utils/qml/QmlSingleton.h"
 #include "utils/system/AppDefaults.h"
@@ -17,9 +19,7 @@ class RestApiService : public QObject {
     QML_ELEMENT
     QML_SINGLETON
     Q_PROPERTY(QString state     READ state     NOTIFY stateChanged)
-    Q_PROPERTY(bool isListening  READ isListening NOTIFY stateChanged)
     Q_PROPERTY(QString lastError READ lastError NOTIFY lastErrorChanged)
-    Q_PROPERTY(QString listeningEndpoint READ listeningEndpoint NOTIFY stateChanged)
 
 public:
     static inline const QString STATE_STOPPED   = QStringLiteral("stopped");
@@ -33,11 +33,8 @@ public:
     QString state()             const { return m_state; }
     bool    isListening()       const { return m_state == STATE_LISTENING; }
     QString lastError()         const { return m_lastError; }
-    QString listeningEndpoint() const;
+    int     listeningPort()     const { return m_port; }
 
-    Q_INVOKABLE QString primaryIp() const;
-
-    void setToken(const QString &token);
     void setReadingsProvider(std::function<QVariantMap()> provider);
     // Health snapshot (uptime, modbus_connected, ...) — gọi từ main.cpp.
     void setHealthProvider(std::function<QVariantMap()> provider);
@@ -52,20 +49,22 @@ signals:
     void configApplied(int revision);
 
 private:
-    bool checkAuth(const QHttpServerRequest &req) const;
+    enum class AuthStatus { Ok, TokenNotConfigured, InvalidToken };
+
+    void setToken(const QString &token);
+    AuthStatus checkAuthStatus(const QHttpServerRequest &req) const;
+    static QHttpServerResponse unauthorizedResponse(AuthStatus status);
     // Token-bucket đơn giản per IP: quá kRateLimitPerSec req/s → 429.
     bool checkRateLimit(const QString &ip);
+    std::optional<QHttpServerResponse> guardRequest(const QHttpServerRequest &req, bool requireAuth);
     void setupRoutes();
     void setState(const QString &s, const QString &err = {});
 
-    QHttpServer  *m_server    = nullptr;
-    QTcpServer   *m_tcpServer = nullptr;
+    QPointer<QHttpServer> m_server;
+    QPointer<QTcpServer>  m_tcpServer;
 
-    static inline const QString kDefaultBind = AppDefaults::bindAnyIPv4;
-    static constexpr int        kDefaultPort = AppDefaults::restApiPort;
-
-    QString m_bind  = kDefaultBind;
-    int     m_port  = kDefaultPort;
+    QString m_bind  = AppDefaults::bindAnyIPv4;
+    int     m_port  = AppDefaults::restApiPort;
     QString m_token;
     QString m_state = STATE_STOPPED;
     QString m_lastError;

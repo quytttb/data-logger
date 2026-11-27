@@ -1,6 +1,8 @@
 qt_add_library(network STATIC
     ftp/FtpClient.cpp
     ftp/FtpClient.h
+    modbus/ModbusRtuHelper.cpp
+    modbus/ModbusRtuHelper.h
     modbus/ModbusWorker.cpp
     modbus/ModbusWorker.h
     workers/DatabaseWorker.cpp
@@ -11,28 +13,21 @@ qt_add_library(network STATIC
     workers/RetentionWorker.h
     workers/TesterWorker.cpp
     workers/TesterWorker.h
+    workers/WorkerStop.h
 )
 
 set_target_properties(network PROPERTIES AUTOMOC ON)
 
 target_include_directories(network PUBLIC ${CMAKE_SOURCE_DIR}/src)
-target_include_directories(network PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}
-    ${CMAKE_CURRENT_SOURCE_DIR}/modbus
-    ${CMAKE_CURRENT_SOURCE_DIR}/rest
-    ${CMAKE_CURRENT_SOURCE_DIR}/workers
-)
 
 target_link_libraries(network PUBLIC
     Qt6::Core
     Qt6::Network
     Qt6::SerialBus
-    Qt6::HttpServer
+    Qt6::SerialPort
     data
     utils
 )
-
-add_library(datalogger::network ALIAS network)
 
 # LAN-facing services exposed to QML as DataLogger.Network
 qt_add_qml_module(datalogger_network

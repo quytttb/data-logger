@@ -5,6 +5,7 @@
 
 #include <QFile>
 #include <QSqlDatabase>
+#include <QSqlError>
 #include <QSqlQuery>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -140,7 +141,7 @@ private slots:
         admin.displayName = QStringLiteral("Quản trị");
         admin.role = UserRole::Operator;
         admin.active = false;
-        QVERIFY(dao.update(admin));
+        QVERIFY(dao.updateDetails(admin.id, admin.displayName, admin.role, admin.active));
 
         const auto updated = dao.findById(admin.id);
         QVERIFY(updated.has_value());

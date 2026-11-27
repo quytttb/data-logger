@@ -1,4 +1,5 @@
 #include "AppConfigDao.h"
+#include "data/db/SqlBind.h"
 #include "utils/system/DeviceId.h"
 #include "utils/system/AppDefaults.h"
 #include <QSqlQuery>
@@ -7,14 +8,12 @@
 #include <QUuid>
 #include <QDebug>
 
-namespace {
-QString nnText(const QString &s)
-{
-    return s.isNull() ? QStringLiteral("") : s;
-}
-} // namespace
-
 AppConfigDao::AppConfigDao(QSqlDatabase db) : m_db(std::move(db)) {}
+
+QString AppConfigDao::generateRestToken()
+{
+    return QUuid::createUuid().toString(QUuid::WithoutBraces).remove(QLatin1Char('-'));
+}
 
 AppConfig AppConfigDao::rowToConfig(const QSqlRecord &r) {
     AppConfig c;
@@ -37,10 +36,8 @@ AppConfig AppConfigDao::rowToConfig(const QSqlRecord &r) {
     c.pollInterval      = r.value("poll_interval").toInt();
     c.monitorViewMode   = r.value("monitor_view_mode").toString();
     if (c.monitorViewMode.isEmpty())
-        c.monitorViewMode = QStringLiteral("grid");
-    c.monitorShowDigitalIO = r.contains(QStringLiteral("monitor_show_digital_io"))
-        ? r.value("monitor_show_digital_io").toBool()
-        : true;
+        c.monitorViewMode = AppDefaults::monitorViewMode;
+    c.monitorShowDigitalIO = r.value("monitor_show_digital_io").toBool();
     c.serialPort        = r.value("serial_port").toString();
     c.serialBaudrate    = r.value("serial_baudrate").toInt();
     c.serialBytesize    = r.value("serial_bytesize").toInt();
@@ -66,16 +63,10 @@ AppConfig AppConfigDao::rowToConfig(const QSqlRecord &r) {
     c.uiLocale          = r.value("ui_locale").toString();
     c.theme             = r.value("theme").toString();
     if (c.theme.isEmpty())
-        c.theme = QStringLiteral("dark");
-    c.autoAddTransmit   = r.contains(QStringLiteral("auto_add_transmit"))
-        ? r.value("auto_add_transmit").toBool()
-        : true;
-    // Audit M5: hysteresis + fail-safe policy (optional columns on legacy DBs).
-    if (r.contains(QStringLiteral("alarm_hysteresis")))
-        c.alarmHysteresis = r.value("alarm_hysteresis").toDouble();
-    c.doFailSafeOnReconnect = r.contains(QStringLiteral("do_failsafe_on_reconnect"))
-        ? r.value("do_failsafe_on_reconnect").toBool()
-        : true;
+        c.theme = AppDefaults::theme;
+    c.autoAddTransmit   = r.value("auto_add_transmit").toBool();
+    c.alarmHysteresis   = r.value("alarm_hysteresis").toDouble();
+    c.doFailSafeOnReconnect = r.value("do_failsafe_on_reconnect").toBool();
     return c;
 }
 
@@ -159,46 +150,46 @@ bool AppConfigDao::save(const AppConfig &c) {
         q.bindValue(":id", c.id);
     }
 
-    q.bindValue(":sc",   nnText(c.stationCode));
-    q.bindValue(":sn",   nnText(c.stationName));
-    q.bindValue(":tf",   nnText(c.timeFormat));
-    q.bindValue(":df",   nnText(c.dateFormat));
-    q.bindValue(":tz",   nnText(c.timezone));
+    q.bindValue(":sc",   SqlBind::nonNullText(c.stationCode));
+    q.bindValue(":sn",   SqlBind::nonNullText(c.stationName));
+    q.bindValue(":tf",   SqlBind::nonNullText(c.timeFormat));
+    q.bindValue(":df",   SqlBind::nonNullText(c.dateFormat));
+    q.bindValue(":tz",   SqlBind::nonNullText(c.timezone));
     q.bindValue(":be",   c.buzzerEnable ? 1 : 0);
-    q.bindValue(":fa",   nnText(c.ftpAddress));
+    q.bindValue(":fa",   SqlBind::nonNullText(c.ftpAddress));
     q.bindValue(":fp",   c.ftpPort);
-    q.bindValue(":fu",   nnText(c.ftpUsername));
-    q.bindValue(":fpw",  nnText(c.ftpPassword));
-    q.bindValue(":frp",  nnText(c.ftpRemotePath));
-    q.bindValue(":fpfx", nnText(c.filePrefix));
-    q.bindValue(":fprot", nnText(c.ftpProtocol.isEmpty() ? QStringLiteral("ftp") : c.ftpProtocol));
+    q.bindValue(":fu",   SqlBind::nonNullText(c.ftpUsername));
+    q.bindValue(":fpw",  SqlBind::nonNullText(c.ftpPassword));
+    q.bindValue(":frp",  SqlBind::nonNullText(c.ftpRemotePath));
+    q.bindValue(":fpfx", SqlBind::nonNullText(c.filePrefix));
+    q.bindValue(":fprot", SqlBind::nonNullText(c.ftpProtocol.isEmpty() ? QStringLiteral("ftp") : c.ftpProtocol));
     q.bindValue(":pi",   c.pollInterval);
-    q.bindValue(":mvm",  nnText(c.monitorViewMode.isEmpty() ? QStringLiteral("grid") : c.monitorViewMode));
+    q.bindValue(":mvm",  SqlBind::nonNullText(c.monitorViewMode.isEmpty() ? AppDefaults::monitorViewMode : c.monitorViewMode));
     q.bindValue(":msdi", c.monitorShowDigitalIO ? 1 : 0);
-    q.bindValue(":sp",   nnText(c.serialPort));
+    q.bindValue(":sp",   SqlBind::nonNullText(c.serialPort));
     q.bindValue(":sb",   c.serialBaudrate);
     q.bindValue(":sbs",  c.serialBytesize);
-    q.bindValue(":spar", nnText(c.serialParity));
+    q.bindValue(":spar", SqlBind::nonNullText(c.serialParity));
     q.bindValue(":ssb",  c.serialStopbits);
     q.bindValue(":sact", c.serverActive ? 1 : 0);
-    q.bindValue(":sdt",  nnText(c.serverDeviceType));
-    q.bindValue(":snm",  nnText(c.serverName));
+    q.bindValue(":sdt",  SqlBind::nonNullText(c.serverDeviceType));
+    q.bindValue(":snm",  SqlBind::nonNullText(c.serverName));
     q.bindValue(":ssi",  c.serverSendInterval);
-    q.bindValue(":sst",  nnText(c.serverStartTime));
-    q.bindValue(":sbf",  nnText(c.serverBaseFolder));
-    q.bindValue(":stf",  nnText(c.serverTimeFolder));
-    q.bindValue(":ssf",  nnText(c.fileSuffix));
+    q.bindValue(":sst",  SqlBind::nonNullText(c.serverStartTime));
+    q.bindValue(":sbf",  SqlBind::nonNullText(c.serverBaseFolder));
+    q.bindValue(":stf",  SqlBind::nonNullText(c.serverTimeFolder));
+    q.bindValue(":ssf",  SqlBind::nonNullText(c.fileSuffix));
     q.bindValue(":mte",  c.modbusTcpEnabled ? 1 : 0);
     q.bindValue(":mtp",  c.modbusTcpPort);
-    q.bindValue(":mtb",  nnText(c.modbusTcpBind));
+    q.bindValue(":mtb",  SqlBind::nonNullText(c.modbusTcpBind));
     q.bindValue(":mtui", c.modbusTcpUnitId);
     q.bindValue(":rae",  c.restApiEnabled ? 1 : 0);
     q.bindValue(":rap",  c.restApiPort);
-    q.bindValue(":rab",  nnText(c.restApiBind));
-    q.bindValue(":rat",  nnText(c.restApiToken));
+    q.bindValue(":rab",  SqlBind::nonNullText(c.restApiBind));
+    q.bindValue(":rat",  SqlBind::nonNullText(c.restApiToken));
     q.bindValue(":cr",   c.configRevision);
-    q.bindValue(":ul",   nnText(c.uiLocale));
-    q.bindValue(":th",   nnText(c.theme));
+    q.bindValue(":ul",   SqlBind::nonNullText(c.uiLocale));
+    q.bindValue(":th",   SqlBind::nonNullText(c.theme));
     q.bindValue(":aat",  c.autoAddTransmit ? 1 : 0);
     q.bindValue(":ah",   c.alarmHysteresis);
     q.bindValue(":dfr",  c.doFailSafeOnReconnect ? 1 : 0);
@@ -227,7 +218,7 @@ int AppConfigDao::bumpRevision() {
 }
 
 QString AppConfigDao::generateAndSaveToken() {
-    QString token = QUuid::createUuid().toString(QUuid::WithoutBraces).remove('-');
+    const QString token = generateRestToken();
     QSqlQuery q(m_db);
     q.prepare("UPDATE app_config SET rest_api_token = :t");
     q.bindValue(":t", token);

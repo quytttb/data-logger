@@ -272,7 +272,6 @@ void MonitorController::startWorkerThreads(const AppConfig &cfg,
     connect(m_dbThread, &QThread::finished,           m_dbThread, &QObject::deleteLater);
     connect(dbWorker, &DatabaseWorker::workerStopped, m_dbThread, &QThread::quit);
     connect(dbWorker, &DatabaseWorker::dbError,       this, &MonitorController::onDbError);
-    connect(dbWorker, &DatabaseWorker::recordsSaved,  this, &MonitorController::onRecordsSaved);
     connect(dbWorker, &DatabaseWorker::heartbeat,     this, &MonitorController::registerHeartbeat);
     m_dbWorker = dbWorker;
 
@@ -617,7 +616,6 @@ void MonitorController::onModbusStopped() {
 }
 
 void MonitorController::onDbError(QString msg) { qCritical().noquote() << "DB error:" << msg; }
-void MonitorController::onRecordsSaved(int count) { emit recordsCommitted(count); }
 void MonitorController::onAlarmChanged(QVariantMap info) {
     qInfo() << "Alarm changed sensor=" << info["sensor_id"].toInt()
             << "alarm=" << info["is_alarm"].toBool();

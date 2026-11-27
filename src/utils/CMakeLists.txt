@@ -28,15 +28,21 @@ qt_add_library(utils STATIC
     modbus/Formula.h
     modbus/ModbusCodec.cpp
     modbus/ModbusCodec.h
+    modbus/ModbusPortGuard.h
 
     # provision — QR onboarding payload
     provision/ProvisionQr.cpp
     provision/ProvisionQr.h
     provision/third_party/qrcodegen.cpp
+    provision/third_party/qrcodegen.hpp
 
-    # chart — trending downsampling (pure, testable)
+    # qml helpers
+    qml/QmlSingleton.h
+
+    # chart — trending downsampling & axis range (pure, testable)
     chart/Downsampler.cpp
     chart/Downsampler.h
+    chart/TrendAxisMath.h
 
     # calibration — least-squares linear fit (pure, testable)
     calc/CalibrationMath.cpp
@@ -46,6 +52,7 @@ qt_add_library(utils STATIC
     tt10/ReportNaming.cpp
     tt10/ReportNaming.h
     tt10/SensorSymbolCatalog.h
+    tt10/Tt10Status.h
 )
 
 target_include_directories(utils PUBLIC ${CMAKE_SOURCE_DIR}/src)
@@ -55,6 +62,7 @@ target_include_directories(utils PRIVATE
 
 find_package(OpenSSL REQUIRED)  # audit C1: AES-256-GCM cho credential FTP
 
-target_link_libraries(utils PUBLIC Qt6::Core Qt6::Network Qt6::Gui Qt6::SerialBus Qt6::Sql OpenSSL::Crypto)
-
-add_library(datalogger::utils ALIAS utils)
+target_link_libraries(utils
+    PUBLIC  Qt6::Core Qt6::SerialBus
+    PRIVATE Qt6::Network Qt6::Gui Qt6::Sql OpenSSL::Crypto
+)

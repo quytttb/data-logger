@@ -21,10 +21,6 @@ public:
     QList<CalibrationSession> recentSessions(int sensorId, int limit = 50) const;
     std::optional<CalibrationSession> latestForSensor(int sensorId) const;
     QList<CalibrationPoint> pointsForSession(int sessionId) const;
-    int countForSensor(int sensorId) const;
-
-    // Xóa phiên + điểm (FK ON DELETE CASCADE). Không đụng sensor.coefficient.
-    bool removeSession(int id);
 
 private:
     QSqlDatabase m_db;

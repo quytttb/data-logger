@@ -120,7 +120,7 @@ private slots:
         QCOMPARE(latest->points.at(2).referenceValue, 49.0);
         QVERIFY(latest->points.at(0).id > 0);
 
-        QCOMPARE(dao.countForSensor(sensorId), 1);
+        QCOMPARE(dao.recentSessions(sensorId).size(), 1);
         QCOMPARE(dao.recentSessions(sensorId, 1).size(), 1);
         QCOMPARE(auditDao.count(AuditLogQuery {}), 1);
 
@@ -161,27 +161,7 @@ private slots:
         session.sensorId = 0;
         QVERIFY(!dao.saveSession(session, points));
 
-        QCOMPARE(dao.countForSensor(sensorId), 0);
-    }
-
-    void deleteSessionCascadesPoints()
-    {
-        ScopedDbConnection db;
-        const int sensorId = insertSensor(db);
-        QVERIFY(sensorId > 0);
-        CalibrationDao dao(db);
-
-        CalibrationSession session;
-        session.sensorId = sensorId;
-        session.a = 1.0;
-        session.b = 0.0;
-        QVERIFY(dao.saveSession(session, {{0, 1.0, 1.0, {}}, {0, 2.0, 2.0, {}}}));
-        QVERIFY(session.id > 0);
-
-        QCOMPARE(dao.pointsForSession(session.id).size(), 2);
-        QVERIFY(dao.removeSession(session.id));
-        QCOMPARE(dao.pointsForSession(session.id).size(), 0);
-        QCOMPARE(dao.countForSensor(sensorId), 0);
+        QCOMPARE(dao.recentSessions(sensorId).size(), 0);
     }
 
     void deleteSensorCascadesSessionsAndPoints()
@@ -202,7 +182,7 @@ private slots:
         remove.bindValue(QStringLiteral(":id"), sensorId);
         QVERIFY(remove.exec());
 
-        QCOMPARE(dao.countForSensor(sensorId), 0);
+        QCOMPARE(dao.recentSessions(sensorId).size(), 0);
         QCOMPARE(dao.pointsForSession(session.id).size(), 0);
     }
 
@@ -235,7 +215,7 @@ private slots:
         QVERIFY(coeff.exec());
         QVERIFY(coeff.next());
         QCOMPARE(coeff.value(0).toString(), QStringLiteral("{}"));
-        QCOMPARE(dao.countForSensor(sensorId), 0);
+        QCOMPARE(dao.recentSessions(sensorId).size(), 0);
     }
 
 private:

@@ -2,12 +2,10 @@
 #include <QObject>
 #include <QString>
 #include <QVariantMap>
-#include <QTimer>
 #include <QModbusRtuSerialClient>
-#include <QModbusReply>
 #include <QModbusDataUnit>
-#include <functional>
 #include <optional>
+#include "network/modbus/ModbusRtuHelper.h"
 #include "utils/modbus/ModbusPortGuard.h"
 
 // Performs all Modbus I/O on a dedicated worker thread (Qt 6 async, không
@@ -23,34 +21,17 @@ public slots:
     void doConnect(const QString &port, int baudrate,
                    int bytesize, const QString &parity, int stopbits);
     void doDisconnect();
-    void doReadRegister(int slaveId, int address,
-                        const QString &registerType,
-                        const QString &dataType,
-                        const QString &dataFormat);
-    void doWriteRegister(int slaveId, int address,
-                         const QString &registerType,
-                         const QString &dataType,
-                         const QString &dataFormat,
-                         double value);
     void doWriteSingle(const QString &registerType, int address,
                        const QString &valueStr, int slaveId,
                        const QString &dataType);
-    void doWriteCoil(int slaveId, int address, bool value);
-    void doScanSlavesById(int startId, int endId);
     void doScanSlavesByAddr(int startAddr, int endAddr, int registersPerRead,
                             const QString &registerType, const QString &dataType,
                             int slaveId, const QString &dataFormat);
     void doStopScan();
 
-private slots:
-    void onAwaitFinished();
-    void onAwaitTimeout();
-
 signals:
     void connectionResult(bool connected, const QString &statusText);
-    void readCompleted(const QVariantMap &result);
     void writeCompleted(const QVariantMap &result);
-    void scanResultEmitted(const QVariantMap &result);
     void scanResultByAddress(int address, const QString &value);
     void scanProgressUpdated(int current, int total);
     void scanFinished();
@@ -63,12 +44,8 @@ private:
     // connected, tryLock fail hoặc probe mở port fail → báo busy.
     bool acquirePort(const QString &port);
     void releasePort();
-    using ReplyCont = std::function<void(QModbusReply *, bool)>;
     bool checkBusy(const char *op);
-    void sendAndAwait(QModbusReply *reply, int timeoutMs, ReplyCont cont);
-    void abortAwait();
     void finishScan();
-    void scanIdStep();
     void scanAddrStep();
 
     QModbusRtuSerialClient *m_client  = nullptr;
@@ -77,13 +54,9 @@ private:
     // Giữ ModbusPortGuard trong lúc connected (RAII).
     std::optional<ModbusPortGuard::Guard> m_portGuard;
     // Async await state (1 in-flight tại 1 thời điểm, cùng thread).
-    QTimer                  *m_replyTimer = nullptr;
-    QModbusReply            *m_awaitReply = nullptr;
-    std::function<void(QModbusReply *, bool)> m_awaitCont;
+    ModbusReplyAwaiter      m_awaiter{this};
     // Scan chain state (1 scan tại 1 thời điểm).
-    bool m_scanById = true;
     int  m_scanCur = 0, m_scanTotal = 0;
-    int  m_scanIdCur = 0, m_scanIdEnd = 0;
     int  m_scanAddrCur = 0, m_scanAddrEnd = 0, m_scanStep = 1, m_scanSlave = 1;
     QModbusDataUnit::RegisterType m_scanRegEnum = QModbusDataUnit::HoldingRegisters;
     QString m_scanDataType, m_scanDataFormat;

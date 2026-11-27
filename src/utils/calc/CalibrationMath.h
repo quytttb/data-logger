@@ -40,4 +40,8 @@ QString coefficientJson(double a, double b);
 // JSON sai cấu trúc hoặc a/b không hữu hạn; khi đó *a/*b giữ nguyên.
 bool parseCoefficient(const QString &json, double *a, double *b);
 
+// Đọc chuỗi số có thể dùng dấu phẩy hoặc dấu chấm thập phân; chỉ chấp nhận
+// số hữu hạn. Trả false nếu rỗng hoặc không hợp lệ.
+bool parseLocaleDouble(const QString &text, double *out);
+
 } // namespace CalibrationMath

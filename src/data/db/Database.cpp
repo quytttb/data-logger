@@ -1,10 +1,8 @@
 #include "Database.h"
-#include "utils/system/AppPaths.h"
 #include "utils/system/TimezoneOptions.h"
+#include <QSqlError>
 #include <QSqlQuery>
-#include <QSqlRecord>
 #include <QDebug>
-#include <QUuid>
 #include <QThread>
 
 static QString s_dbPath;
@@ -152,6 +150,7 @@ bool Database::createTables(QSqlDatabase &db) {
             ftp_password TEXT NOT NULL DEFAULT '',
             ftp_remote_path TEXT NOT NULL DEFAULT '/',
             file_prefix TEXT NOT NULL DEFAULT '',
+            ftp_protocol TEXT NOT NULL DEFAULT 'sftp',
             poll_interval INTEGER NOT NULL DEFAULT 3,
             monitor_view_mode TEXT NOT NULL DEFAULT 'grid',
             monitor_show_digital_io INTEGER NOT NULL DEFAULT 1,
@@ -235,6 +234,7 @@ bool Database::createTables(QSqlDatabase &db) {
         R"(CREATE TABLE IF NOT EXISTS report_log (
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             file_path TEXT NOT NULL,
+            remote_path TEXT NOT NULL DEFAULT '',
             status TEXT NOT NULL DEFAULT 'pending',
             retry_count INTEGER NOT NULL DEFAULT 0,
             created_at TEXT NOT NULL DEFAULT (datetime('now')),
@@ -336,6 +336,23 @@ bool Database::createTables(QSqlDatabase &db) {
 }
 
 bool Database::migrate(QSqlDatabase &db) {
+    // Rename các cột legacy trước khi chạy additions[] để tránh tạo cột zombie
+    // (vd thêm nhầm parameter_code trước khi rename -> sensor_symbol).
+    if (!renameColumnIfNeeded(db, QStringLiteral("app_config"),
+                              QStringLiteral("ftp_prefix"), QStringLiteral("file_prefix"),
+                              QStringLiteral("TEXT NOT NULL DEFAULT ''")))
+        return false;
+    if (!renameColumnIfNeeded(db, QStringLiteral("app_config"),
+                              QStringLiteral("server_file_suffix"), QStringLiteral("file_suffix"),
+                              QStringLiteral("TEXT NOT NULL DEFAULT 'yyyyMMddHHmmss'")))
+        return false;
+    if (!renameColumnIfNeeded(db, QStringLiteral("sensor"),
+                              QStringLiteral("parameter_code"), QStringLiteral("sensor_symbol"),
+                              QStringLiteral("TEXT NOT NULL DEFAULT ''")))
+        return false;
+    if (!dropColumnIfExists(db, QStringLiteral("sensor"), QStringLiteral("parameter_code")))
+        return false;
+
     // Ensure all columns from later revisions exist on old databases.
     struct ColDef { const char *table, *col, *def; };
     const ColDef additions[] = {
@@ -353,10 +370,10 @@ bool Database::migrate(QSqlDatabase &db) {
         {"app_config",  "rest_api_token",      "TEXT NOT NULL DEFAULT ''"},
         {"app_config",  "config_revision",     "INTEGER NOT NULL DEFAULT 1"},
         {"app_config",  "theme",               "TEXT NOT NULL DEFAULT 'dark'"},
-        {"sensor",      "parameter_code", "TEXT NOT NULL DEFAULT ''"},
-        {"sensor",      "transmit_enabled", "INTEGER NOT NULL DEFAULT 0"},
-        {"app_config",  "auto_add_transmit", "INTEGER NOT NULL DEFAULT 1"},
-        {"report_log",  "remote_path",    "TEXT NOT NULL DEFAULT ''"},
+        {"sensor",      "sensor_symbol",       "TEXT NOT NULL DEFAULT ''"},
+        {"sensor",      "transmit_enabled",    "INTEGER NOT NULL DEFAULT 0"},
+        {"app_config",  "auto_add_transmit",   "INTEGER NOT NULL DEFAULT 1"},
+        {"report_log",  "remote_path",         "TEXT NOT NULL DEFAULT ''"},
         // Audit M5: alarm hysteresis + configurable DO fail-safe policy.
         {"app_config",  "alarm_hysteresis",        "REAL NOT NULL DEFAULT 0"},
         {"app_config",  "do_failsafe_on_reconnect", "INTEGER NOT NULL DEFAULT 1"},
@@ -369,68 +386,6 @@ bool Database::migrate(QSqlDatabase &db) {
         if (!addColumnIfMissing(db, a.table, a.col, a.def))
             return false;
     }
-
-    // Rename legacy app_config columns to filePrefix / fileSuffix names.
-    auto renameColumn = [&](const char *oldName, const char *newName) -> bool {
-        QSqlQuery q(db);
-        q.exec(QStringLiteral("PRAGMA table_info(app_config)"));
-        bool hasOld = false;
-        bool hasNew = false;
-        while (q.next()) {
-            const QString col = q.value("name").toString();
-            if (col == QLatin1String(oldName)) hasOld = true;
-            if (col == QLatin1String(newName)) hasNew = true;
-        }
-        if (!hasOld || hasNew)
-            return true;
-        QSqlQuery ren(db);
-        const QString stmt = QStringLiteral("ALTER TABLE app_config RENAME COLUMN %1 TO %2")
-                                 .arg(QString::fromLatin1(oldName), QString::fromLatin1(newName));
-        if (ren.exec(stmt))
-            return true;
-        // Fallback: add → copy → drop (SQLite without RENAME support).
-        if (!addColumnIfMissing(db, "app_config", newName,
-                                QString::fromLatin1(oldName) == QLatin1String("ftp_prefix")
-                                    ? QStringLiteral("TEXT NOT NULL DEFAULT ''")
-                                    : QStringLiteral("TEXT NOT NULL DEFAULT 'yyyyMMddHHmmss'")))
-            return false;
-        QSqlQuery copy(db);
-        copy.exec(QStringLiteral("UPDATE app_config SET %1 = %2").arg(
-            QString::fromLatin1(newName), QString::fromLatin1(oldName)));
-        return dropColumnIfExists(db, "app_config", oldName);
-    };
-    if (!renameColumn("ftp_prefix", "file_prefix"))
-        return false;
-    if (!renameColumn("server_file_suffix", "file_suffix"))
-        return false;
-
-    // Rename parameter_code → sensor_symbol on sensor table.
-    auto renameSensorColumn = [&](const char *oldName, const char *newName) -> bool {
-        QSqlQuery q(db);
-        q.exec(QStringLiteral("PRAGMA table_info(sensor)"));
-        bool hasOld = false;
-        bool hasNew = false;
-        while (q.next()) {
-            const QString col = q.value("name").toString();
-            if (col == QLatin1String(oldName)) hasOld = true;
-            if (col == QLatin1String(newName)) hasNew = true;
-        }
-        if (!hasOld || hasNew)
-            return true;
-        QSqlQuery ren(db);
-        const QString stmt = QStringLiteral("ALTER TABLE sensor RENAME COLUMN %1 TO %2")
-                                 .arg(QString::fromLatin1(oldName), QString::fromLatin1(newName));
-        if (ren.exec(stmt))
-            return true;
-        if (!addColumnIfMissing(db, "sensor", newName, QStringLiteral("TEXT NOT NULL DEFAULT ''")))
-            return false;
-        QSqlQuery copy(db);
-        copy.exec(QStringLiteral("UPDATE sensor SET %1 = %2").arg(
-            QString::fromLatin1(newName), QString::fromLatin1(oldName)));
-        return dropColumnIfExists(db, "sensor", oldName);
-    };
-    if (!renameSensorColumn("parameter_code", "sensor_symbol"))
-        return false;
 
     // Legacy 0/0 thresholds: không tự migrate nữa. Trước đây 0/0 từng được dùng
     // để biểu diễn "không ngưỡng" nhưng 0/0 cũng là giá trị hợp lệ cho sensor
@@ -490,15 +445,23 @@ bool Database::ensureSchemaVersion(QSqlDatabase &db) {
     return true;
 }
 
-bool Database::addColumnIfMissing(QSqlDatabase &db, const QString &table,
-                                   const QString &column, const QString &definition) {
+bool Database::hasColumn(QSqlDatabase &db, const QString &table, const QString &column) {
     QSqlQuery q(db);
     q.exec(QStringLiteral("PRAGMA table_info(%1)").arg(table));
     while (q.next()) {
-        if (q.value("name").toString() == column)
-            return true; // already exists
+        if (q.value(QStringLiteral("name")).toString() == column)
+            return true;
     }
-    QString stmt = QStringLiteral("ALTER TABLE %1 ADD COLUMN %2 %3").arg(table, column, definition);
+    return false;
+}
+
+bool Database::addColumnIfMissing(QSqlDatabase &db, const QString &table,
+                                   const QString &column, const QString &definition) {
+    if (hasColumn(db, table, column))
+        return true;
+    QSqlQuery q(db);
+    const QString stmt = QStringLiteral("ALTER TABLE %1 ADD COLUMN %2 %3")
+                             .arg(table, column, definition);
     if (!q.exec(stmt)) {
         qWarning() << "addColumnIfMissing error:" << q.lastError().text();
         return false;
@@ -508,24 +471,34 @@ bool Database::addColumnIfMissing(QSqlDatabase &db, const QString &table,
 
 bool Database::dropColumnIfExists(QSqlDatabase &db, const QString &table,
                                    const QString &column) {
-    QSqlQuery q(db);
-    q.exec(QStringLiteral("PRAGMA table_info(%1)").arg(table));
-    bool present = false;
-    while (q.next()) {
-        if (q.value("name").toString() == column) {
-            present = true;
-            break;
-        }
-    }
-    if (!present)
-        return true; // already gone
+    if (!hasColumn(db, table, column))
+        return true;
 
     // Requires SQLite >= 3.35 (bundled with Qt 6). The column is not indexed or
     // referenced by a FK, so a plain DROP COLUMN is safe.
-    QString stmt = QStringLiteral("ALTER TABLE %1 DROP COLUMN %2").arg(table, column);
+    QSqlQuery q(db);
+    const QString stmt = QStringLiteral("ALTER TABLE %1 DROP COLUMN %2").arg(table, column);
     if (!q.exec(stmt)) {
         qWarning() << "dropColumnIfExists error:" << q.lastError().text();
         return false;
     }
     return true;
+}
+
+bool Database::renameColumnIfNeeded(QSqlDatabase &db, const QString &table,
+                                    const QString &oldName, const QString &newName,
+                                    const QString &fallbackDef) {
+    if (!hasColumn(db, table, oldName) || hasColumn(db, table, newName))
+        return true;
+    QSqlQuery ren(db);
+    const QString stmt = QStringLiteral("ALTER TABLE %1 RENAME COLUMN %2 TO %3")
+                             .arg(table, oldName, newName);
+    if (ren.exec(stmt))
+        return true;
+    // Fallback: add → copy → drop (SQLite without RENAME support).
+    if (!addColumnIfMissing(db, table, newName, fallbackDef))
+        return false;
+    QSqlQuery copy(db);
+    copy.exec(QStringLiteral("UPDATE %1 SET %2 = %3").arg(table, newName, oldName));
+    return dropColumnIfExists(db, table, oldName);
 }

@@ -6,6 +6,21 @@
 #include <QSqlRecord>
 #include <QtDebug>
 
+namespace {
+
+bool isValidUserRole(UserRole role)
+{
+    switch (role) {
+    case UserRole::Viewer:
+    case UserRole::Operator:
+    case UserRole::Admin:
+        return true;
+    }
+    return false;
+}
+
+} // namespace
+
 UserAccountDao::UserAccountDao(QSqlDatabase db) : m_db(std::move(db)) {}
 
 UserAccount UserAccountDao::rowToUser(const QSqlRecord &record)
@@ -81,7 +96,7 @@ std::optional<UserAccount> UserAccountDao::findByUsername(const QString &usernam
 bool UserAccountDao::insert(UserAccount &user)
 {
     user.username = user.username.trimmed();
-    if (user.username.isEmpty() || user.passwordHash.isEmpty() || !isKnownUserRole(userRoleToString(user.role))) {
+    if (user.username.isEmpty() || user.passwordHash.isEmpty() || !isValidUserRole(user.role)) {
         qWarning() << "UserAccountDao::insert: username/password_hash/role không hợp lệ";
         return false;
     }
@@ -120,43 +135,6 @@ bool UserAccountDao::insert(UserAccount &user)
 
     user.id = query.lastInsertId().toInt();
     return user.id > 0;
-}
-
-bool UserAccountDao::update(const UserAccount &user)
-{
-    if (user.id <= 0 || user.username.trimmed().isEmpty()
-        || user.passwordHash.isEmpty() || !isKnownUserRole(userRoleToString(user.role))) {
-        return false;
-    }
-
-    QSqlQuery query(m_db);
-    query.prepare(R"(
-        UPDATE user_account SET
-            display_name = :display_name,
-            role = :role,
-            password_hash = :password_hash,
-            active = :active,
-            must_change_password = :must_change,
-            failed_attempts = :failed_attempts,
-            locked_until = :locked_until,
-            updated_at = :updated_at
-        WHERE id = :id)");
-    query.bindValue(QStringLiteral(":display_name"), user.displayName.trimmed().isEmpty()
-                                                      ? user.username : user.displayName);
-    query.bindValue(QStringLiteral(":role"), userRoleToString(user.role));
-    query.bindValue(QStringLiteral(":password_hash"), user.passwordHash);
-    query.bindValue(QStringLiteral(":active"), user.active ? 1 : 0);
-    query.bindValue(QStringLiteral(":must_change"), user.mustChangePassword ? 1 : 0);
-    query.bindValue(QStringLiteral(":failed_attempts"), user.failedAttempts);
-    query.bindValue(QStringLiteral(":locked_until"), TimeCodec::toDbOrNull(user.lockedUntil));
-    query.bindValue(QStringLiteral(":updated_at"), TimeCodec::toDb(QDateTime::currentDateTimeUtc()));
-    query.bindValue(QStringLiteral(":id"), user.id);
-
-    if (!query.exec()) {
-        qWarning() << "UserAccountDao::update:" << query.lastError().text();
-        return false;
-    }
-    return query.numRowsAffected() > 0;
 }
 
 bool UserAccountDao::updatePasswordHash(int id, const QString &hash, bool mustChangePassword)
@@ -203,7 +181,7 @@ bool UserAccountDao::setActive(int id, bool active)
 
 bool UserAccountDao::setRole(int id, UserRole role)
 {
-    if (!isKnownUserRole(userRoleToString(role)))
+    if (!isValidUserRole(role))
         return false;
 
     QSqlQuery query(m_db);
@@ -222,7 +200,7 @@ bool UserAccountDao::setRole(int id, UserRole role)
 
 bool UserAccountDao::updateDetails(int id, const QString &displayName, UserRole role, bool active)
 {
-    if (id <= 0 || displayName.trimmed().isEmpty() || !isKnownUserRole(userRoleToString(role)))
+    if (id <= 0 || displayName.trimmed().isEmpty() || !isValidUserRole(role))
         return false;
 
     QSqlQuery query(m_db);

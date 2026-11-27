@@ -235,7 +235,7 @@ path('Settings → Connection → Network Services') + '''
 ''' + steps([
 'Bật <b>Active</b> trong Modbus TCP Server; nhập Bind address, Port (mặc định <b>5020</b>) và Unit ID theo cấu hình tích hợp.',
 'Chọn <b>Save</b>. Kiểm tra trạng thái <b>Listening</b>; nếu Error, đọc thông báo ngay bên dưới và báo kỹ thuật viên.',
-'Trên SCADA/Central, dùng IP thực tế của logger, port và register map v1 được cấp. <b>0.0.0.0</b> là địa chỉ bind mọi giao diện, không phải địa chỉ client dùng để kết nối.',
+'Trên SCADA/Central, dùng IP thực tế của logger, port và register map v2 được cấp (Central cũ chỉ đọc v1 cần được cập nhật). <b>0.0.0.0</b> là địa chỉ bind mọi giao diện, không phải địa chỉ client dùng để kết nối.',
 ]) + '''<h2>13.2. HTTP REST Server và ghép nối QR</h2>''' + steps([
 'Bật Active, kiểm tra Bind address và Port (mặc định <b>8080</b>); chọn Save để dịch vụ lắng nghe và tạo token khi chưa có.',
 'Chạm biểu tượng QR cạnh API token khi REST đã hoạt động. Trong Central Logger, dùng <b>Add Logger → Scan QR</b>.',
@@ -243,7 +243,7 @@ path('Settings → Connection → Network Services') + '''
 'Chỉ dùng <b>Regenerate</b> khi được phê duyệt: thao tác đổi token được lưu ngay, có xác nhận. Sau đổi phải ghép nối/cập nhật token cho các client liên quan.',
 ]) + table(['Dịch vụ', 'Điểm cần nhớ'], [
 ('REST /api/v1/readings', 'Cần Bearer token; đọc snapshot hiện tại.'),
-('REST /api/v1/config', 'Đọc cấu hình có token; POST chỉ cập nhật app-config, không sửa trường cảm biến.'),
+('REST /api/v1/config', 'Đọc cấu hình có token; POST (envelope v1) cập nhật app-config và/hoặc ngưỡng ANALOG. Central Logger hiện chỉ GET, không POST.'),
 ('REST /api/v1/health', 'Không cần token; không dùng khả năng gọi health để kết luận token đúng.'),
 ], compact=True) + callout('Bảo mật:', 'Modbus TCP không có Bearer token; HTTP/FTP không mặc nhiên mã hóa. Chỉ triển khai trong mạng được kiểm soát, không tự mở các cổng ra Internet. QR chứa bí mật truy cập; không đưa vào tài liệu công khai.', 'warning'))
 

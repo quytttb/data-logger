@@ -50,11 +50,6 @@ set(QT_QML_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}" CACHE PATH
 
 # Aggregate qmllint target across every QML module (CI: cmake --build <dir> --target qmllint).
 add_custom_target(qmllint)
-foreach(_module IN ITEMS datalogger_theme datalogger_components app)
-    if(TARGET "${_module}_qmllint")
-        add_dependencies(qmllint "${_module}_qmllint")
-    endif()
-endforeach()
 
 # Shared UI kit (git submodule) — provides LoggerKit.Theme + LoggerKit.Components.
 # Built as STATIC QML modules; version tracks this app's QML module version.
@@ -66,9 +61,9 @@ add_subdirectory(src/utils)
 add_subdirectory(src/data)
 add_subdirectory(src/network)
 add_subdirectory(src/core)
-add_subdirectory(src/theme)
 add_subdirectory(src/components)
 add_subdirectory(src/app)
+add_dependencies(qmllint datalogger_components_qmllint app_qmllint)
 
 option(BUILD_TESTS "Build unit tests" ON)
 if(BUILD_TESTS)
@@ -77,4 +72,3 @@ if(BUILD_TESTS)
 endif()
 
 include(${CMAKE_SOURCE_DIR}/cmake/CPackOptions.cmake)
-

@@ -1,6 +1,5 @@
 #include "AppPaths.h"
-#include <QCoreApplication>
-#include <QFileInfo>
+#include <QDir>
 #include <QStandardPaths>
 
 namespace AppPaths {
@@ -22,10 +21,6 @@ QString writableBase() {
 }
 }
 
-static QString binDir() {
-    return QCoreApplication::applicationDirPath();
-}
-
 QString dataDir() {
     QString override = qEnvironmentVariable("DATALOGGER_DATA_DIR");
     return override.isEmpty() ? writableBase() + kDataSubdir : override;
@@ -39,14 +34,6 @@ QString configDir() {
 QString logDir() {
     QString override = qEnvironmentVariable("DATALOGGER_LOG_DIR");
     return override.isEmpty() ? writableBase() + kLogSubdir : override;
-}
-
-QString appIconPath() {
-    QString png = binDir() + "/resources/app-icon.png";
-    if (QFileInfo::exists(png)) return png;
-    QString svg = binDir() + "/resources/app-icon.svg";
-    if (QFileInfo::exists(svg)) return svg;
-    return {};
 }
 
 void ensureDirectories() {

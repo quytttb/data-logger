@@ -2,7 +2,6 @@
 #include "DeviceId.h"
 #include "AppPaths.h"
 #include <QFile>
-#include <QDir>
 #include <QSqlDatabase>
 #include <QSqlQuery>
 #include <QtDebug>

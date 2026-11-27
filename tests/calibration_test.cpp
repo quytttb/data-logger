@@ -74,7 +74,7 @@ Snapshot snapshot(int sensorId)
     Snapshot state;
     state.coefficient = sensors.loadById(sensorId).coefficient;
     state.revision = config.load().configRevision;
-    state.sessions = calibrations.countForSensor(sensorId);
+    state.sessions = int(calibrations.recentSessions(sensorId).size());
     QSqlQuery query(db);
     query.prepare(QStringLiteral("SELECT COUNT(*) FROM calibration_point p "
                                  "JOIN calibration_session s ON s.id=p.session_id "

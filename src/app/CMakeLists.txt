@@ -60,7 +60,6 @@ qt_add_qml_module(app
         LoggerKit.Components
         datalogger_core
         datalogger_network
-        datalogger_theme
         datalogger_components
 )
 
@@ -75,7 +74,6 @@ target_link_libraries(app PRIVATE
     LoggerKit::theme_setup
     datalogger_coreplugin
     datalogger_networkplugin
-    datalogger_themeplugin
     datalogger_componentsplugin
     datalogger_core
     datalogger_network

@@ -1,14 +1,10 @@
 #include "ModbusTcpServerService.h"
-#include "utils/network/LanIp.h"
 #include <QModbusDataUnit>
 #include <QDateTime>
 #include <QMutexLocker>
 #include <QDebug>
-#include <QQmlEngine>
-#include <QJSEngine>
 #include <cstring>
 #include <cmath>
-#include <algorithm>
 #include <utility>
 
 IMPLEMENT_QML_SINGLETON(ModbusTcpServerService)
@@ -25,7 +21,7 @@ void ModbusTcpServerService::start(const QString &bind, int port, int unitId) {
         stop();
     }
 
-    m_bind   = bind.isEmpty() ? kDefaultBind : bind;
+    m_bind   = bind.isEmpty() ? AppDefaults::bindAnyIPv4 : bind;
     m_port   = port;
     m_unitId = unitId;
     setState(STATE_STARTING);
@@ -67,15 +63,6 @@ void ModbusTcpServerService::stop() {
     setState(STATE_STOPPED);
 }
 
-QString ModbusTcpServerService::listeningEndpoint() const {
-    if (m_state != STATE_LISTENING) return {};
-    return QStringLiteral("%1:%2").arg(m_bind).arg(m_port);
-}
-
-QString ModbusTcpServerService::primaryIp() const {
-    return LanIp::primaryLanIp();
-}
-
 void ModbusTcpServerService::setSensorMap(const QList<int> &sensorIds) {
     QMutexLocker lock(&m_mutex);
     m_sensorSlots.clear();
@@ -96,10 +83,6 @@ void ModbusTcpServerService::setSensorMap(const QList<int> &sensorIds) {
     m_server->setData(QModbusDataUnit::HoldingRegisters, HR_SENSOR_COUNT, quint16(m_sensorSlots.size()));
 }
 
-void ModbusTcpServerService::clearSensorMap() {
-    setSensorMap({});
-}
-
 void ModbusTcpServerService::setDiDoMap(const QHash<int,int> &diMap, const QHash<int,int> &doMap) {
     QMutexLocker lock(&m_mutex);
     m_diMap = diMap;
@@ -110,8 +93,8 @@ void ModbusTcpServerService::setDiDoMap(const QHash<int,int> &diMap, const QHash
     int ndo = 0;
     for (auto v : doMap) if (v + 1 > ndo) ndo = v + 1;
 
-    m_diBits.assign(ndi, false);
-    m_doBits.assign(ndo, false);
+    m_diCount = ndi;
+    m_doCount = ndo;
     if (m_server) {
         m_server->setData(QModbusDataUnit::HoldingRegisters, HR_NDI, quint16(ndi));
         m_server->setData(QModbusDataUnit::HoldingRegisters, HR_NDO, quint16(ndo));
@@ -148,8 +131,7 @@ void ModbusTcpServerService::updateValue(int sensorId, float value, quint16 stat
 void ModbusTcpServerService::updateDi(int sensorId, bool state) {
     QMutexLocker lock(&m_mutex);
     auto it = m_diMap.find(sensorId);
-    if (it == m_diMap.end() || it.value() >= m_diBits.size()) return;
-    m_diBits[it.value()] = state;
+    if (it == m_diMap.end() || it.value() < 0 || it.value() >= m_diCount) return;
     if (m_server)
         m_server->setData(QModbusDataUnit::DiscreteInputs, it.value(), state ? 1 : 0);
 }
@@ -157,8 +139,7 @@ void ModbusTcpServerService::updateDi(int sensorId, bool state) {
 void ModbusTcpServerService::updateDo(int sensorId, bool state) {
     QMutexLocker lock(&m_mutex);
     auto it = m_doMap.find(sensorId);
-    if (it == m_doMap.end() || it.value() >= m_doBits.size()) return;
-    m_doBits[it.value()] = state;
+    if (it == m_doMap.end() || it.value() < 0 || it.value() >= m_doCount) return;
     if (m_server)
         m_server->setData(QModbusDataUnit::Coils, it.value(), state ? 1 : 0);
 }
@@ -200,8 +181,8 @@ void ModbusTcpServerService::refreshAnyAlarmBit() {
 }
 
 void ModbusTcpServerService::packFloat32(float v, quint16 &hi, quint16 &lo) const {
-    quint32 raw; memcpy(&raw, &v, sizeof(float));
-    hi = quint16(raw >> 16); lo = quint16(raw & 0xFFFF);
+    quint32 raw; std::memcpy(&raw, &v, sizeof(float));
+    packU32(raw, hi, lo);
 }
 void ModbusTcpServerService::packU32(quint32 v, quint16 &hi, quint16 &lo) const {
     hi = quint16(v >> 16); lo = quint16(v & 0xFFFF);

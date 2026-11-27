@@ -1,25 +1,24 @@
 #include "ReportNaming.h"
+#include "utils/system/AppDefaults.h"
 
 namespace ReportNaming {
 
-QString buildFileName(const AppConfig &cfg, const QDateTime &ts)
+QString buildFileName(const QString &filePrefix, const QString &fileSuffix,
+                      const QDateTime &ts)
 {
-    const QString suffix = cfg.fileSuffix.isEmpty()
-        ? QStringLiteral("yyyyMMddHHmmss")
-        : cfg.fileSuffix;
-    return cfg.filePrefix + ts.toString(suffix) + QStringLiteral(".txt");
+    const QString suffix = fileSuffix.isEmpty() ? AppDefaults::fileSuffix : fileSuffix;
+    return filePrefix + ts.toString(suffix) + QStringLiteral(".txt");
 }
 
-QString buildRemoteDir(const AppConfig &cfg, const QDateTime &ts)
+QString buildRemoteDir(const QString &ftpRemotePath, const QString &serverBaseFolder,
+                       const QString &serverTimeFolder, const QDateTime &ts)
 {
-    QString base = cfg.ftpRemotePath;
-    if (base.isEmpty())
-        base = QStringLiteral("/");
+    QString base = ftpRemotePath.isEmpty() ? AppDefaults::ftpRemotePath : ftpRemotePath;
     if (!base.endsWith(QLatin1Char('/')))
         base += QLatin1Char('/');
 
-    if (!cfg.serverBaseFolder.isEmpty()) {
-        QString folder = cfg.serverBaseFolder;
+    if (!serverBaseFolder.isEmpty()) {
+        QString folder = serverBaseFolder;
         if (folder.startsWith(QLatin1Char('/')))
             folder = folder.mid(1);
         if (!folder.endsWith(QLatin1Char('/')))
@@ -27,8 +26,8 @@ QString buildRemoteDir(const AppConfig &cfg, const QDateTime &ts)
         base += folder;
     }
 
-    if (!cfg.serverTimeFolder.isEmpty()) {
-        base += ts.toString(cfg.serverTimeFolder);
+    if (!serverTimeFolder.isEmpty()) {
+        base += ts.toString(serverTimeFolder);
         if (!base.endsWith(QLatin1Char('/')))
             base += QLatin1Char('/');
     }
@@ -36,9 +35,12 @@ QString buildRemoteDir(const AppConfig &cfg, const QDateTime &ts)
     return base;
 }
 
-QString buildPreviewPath(const AppConfig &cfg, const QDateTime &ts)
+QString buildPreviewPath(const QString &ftpRemotePath, const QString &serverBaseFolder,
+                         const QString &serverTimeFolder, const QString &filePrefix,
+                         const QString &fileSuffix, const QDateTime &ts)
 {
-    return buildRemoteDir(cfg, ts) + buildFileName(cfg, ts);
+    return buildRemoteDir(ftpRemotePath, serverBaseFolder, serverTimeFolder, ts)
+        + buildFileName(filePrefix, fileSuffix, ts);
 }
 
 } // namespace ReportNaming

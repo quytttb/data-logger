@@ -1,6 +1,5 @@
 #pragma once
 #include <QObject>
-#include <QThread>
 #include <QTimer>
 #include <QVariantMap>
 #include <QList>
@@ -9,6 +8,7 @@
 #include <QModbusReply>
 #include <functional>
 #include <optional>
+#include "ModbusRtuHelper.h"
 #include "utils/system/AppDefaults.h"
 #include "utils/modbus/ModbusPortGuard.h"
 
@@ -31,9 +31,6 @@ public:
     // Called before start(); list of sensor dicts with all required keys.
     void setSensors(const QList<QVariantMap> &sensors);
     void setDigitalIos(const QHash<int, QList<QVariantMap>> &ioMap);
-
-    // Manual DO write (called from main thread, executes on worker thread).
-    Q_INVOKABLE void writeSingleCoil(int sensorId, bool value);
 
     // Audit M5: hàm thuần xác định trạng thái alarm theo ngưỡng min/max, có
     // hysteresis khi THOÁT alarm (khi đã trong alarm thì phải vượt ngưỡng về
@@ -63,8 +60,6 @@ private slots:
     void onPollTimer();
     void onHeartbeatTimer();
     void tryReconnect();
-    void onAwaitFinished();
-    void onAwaitTimeout();
 
 private:
     bool connectToPort();
@@ -74,19 +69,16 @@ private:
     // không cần lock; stop() hủy await + xóa queue là an toàn tuyệt đối.
     struct DoWrite { int doId = 0; int slaveId = 0; int address = 0; bool want = false; };
     using OpDone = std::function<void()>;
-    using ReplyCont = std::function<void(QModbusReply *reply, bool timedOut)>;
     void enqueueOp(std::function<void()> op);
     void pumpNextOp();
     void opDone();
     void pollSensorAt(int idx, const QList<QVariantMap> &due);
-    void sendAndAwait(QModbusReply *reply, int timeoutMs, ReplyCont cont);
-    void abortAwait();
     // Một sensor poll hoàn chỉnh (analog/DI/DO) rồi gọi done().
     void pollSensorAsync(const QVariantMap &cfg, OpDone done);
     void pollAnalogAsync(const QVariantMap &cfg, OpDone done);
     void pollStandaloneDiAsync(const QVariantMap &cfg, OpDone done);
     void pollStandaloneDoAsync(const QVariantMap &cfg, OpDone done);
-    void readDiChain(int sensorId, const QList<QVariantMap> &channels, int idx,
+    void readDiChain(const QList<QVariantMap> &channels, int idx,
                      QList<QVariantMap> results,
                      std::function<void(QList<QVariantMap>)> done);
     void writeDoChain(const QList<DoWrite> &writes, int idx, OpDone done);
@@ -127,11 +119,9 @@ private:
     bool     m_connected = false;
     int      m_backoffMs = kInitialBackoffMs;
     // Async pump state (chỉ chạm trên worker thread — không cần lock).
-    QTimer                  *m_replyTimer = nullptr;
-    QModbusReply            *m_awaitReply = nullptr;
-    ReplyCont                m_awaitCont;
+    ModbusReplyAwaiter           m_awaiter{this};
     QList<std::function<void()>> m_opQueue;
-    bool                     m_pumpActive = false;
+    bool                         m_pumpActive = false;
     // Transient: danh sách radical DO writes đang chain (tham số explicit
     // qua các chain step, không dùng member để tránh state treo).
     // Giữ ModbusPortGuard trong lúc connected (RAII: reset() là unlock).

@@ -5,8 +5,8 @@ qt_add_qml_module(datalogger_core
     VERSION ${DATALOGGER_QML_MODULE_VERSION}
     STATIC
     SOURCES
-        AppDefaults.cpp
-        AppDefaults.h
+        AppDefaultsQml.cpp
+        AppDefaultsQml.h
         AuditController.cpp
         AuditController.h
         AuditTrail.cpp

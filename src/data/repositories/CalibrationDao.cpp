@@ -1,4 +1,5 @@
 #include "CalibrationDao.h"
+#include "data/db/SqlBind.h"
 #include "data/db/TimeCodec.h"
 
 #include <QSqlError>
@@ -6,15 +7,6 @@
 #include <QSqlRecord>
 #include <QtDebug>
 #include <cmath>
-
-namespace {
-
-QString textOrEmpty(const QString &value)
-{
-    return value.isNull() ? QStringLiteral("") : value;
-}
-
-} // namespace
 
 CalibrationDao::CalibrationDao(QSqlDatabase db) : m_db(std::move(db)) {}
 
@@ -27,12 +19,8 @@ CalibrationSession CalibrationDao::rowToSession(const QSqlRecord &record)
     session.pointCount        = record.value(QStringLiteral("point_count")).toInt();
     session.a                 = record.value(QStringLiteral("a")).toDouble();
     session.b                 = record.value(QStringLiteral("b")).toDouble();
-    const QVariant r2         = record.value(QStringLiteral("r2"));
-    const QVariant residual   = record.value(QStringLiteral("max_residual"));
-    if (!r2.isNull())
-        session.r2 = r2.toDouble();
-    if (!residual.isNull())
-        session.maxResidual = residual.toDouble();
+    session.r2                = SqlBind::readOptDouble(record.value(QStringLiteral("r2")));
+    session.maxResidual       = SqlBind::readOptDouble(record.value(QStringLiteral("max_residual")));
     session.note              = record.value(QStringLiteral("note")).toString();
     session.createdBy         = record.value(QStringLiteral("created_by")).toInt();
     session.createdByUsername = record.value(QStringLiteral("created_by_username")).toString();
@@ -86,14 +74,11 @@ bool CalibrationDao::saveSession(CalibrationSession &session,
     insertSession.bindValue(QStringLiteral(":point_count"), session.pointCount);
     insertSession.bindValue(QStringLiteral(":a"), session.a);
     insertSession.bindValue(QStringLiteral(":b"), session.b);
-    insertSession.bindValue(QStringLiteral(":r2"), session.r2.has_value()
-                                ? QVariant(*session.r2) : QVariant());
-    insertSession.bindValue(QStringLiteral(":max_residual"), session.maxResidual.has_value()
-                                ? QVariant(*session.maxResidual) : QVariant());
-    insertSession.bindValue(QStringLiteral(":note"), textOrEmpty(session.note));
-    insertSession.bindValue(QStringLiteral(":created_by"),
-                            session.createdBy > 0 ? QVariant(session.createdBy) : QVariant());
-    insertSession.bindValue(QStringLiteral(":created_by_username"), textOrEmpty(session.createdByUsername));
+    insertSession.bindValue(QStringLiteral(":r2"), SqlBind::optDoubleVariant(session.r2));
+    insertSession.bindValue(QStringLiteral(":max_residual"), SqlBind::optDoubleVariant(session.maxResidual));
+    insertSession.bindValue(QStringLiteral(":note"), SqlBind::nonNullText(session.note));
+    insertSession.bindValue(QStringLiteral(":created_by"), SqlBind::positiveIdOrNull(session.createdBy));
+    insertSession.bindValue(QStringLiteral(":created_by_username"), SqlBind::nonNullText(session.createdByUsername));
     insertSession.bindValue(QStringLiteral(":created_at"), TimeCodec::toDb(session.createdAt));
 
     if (!insertSession.exec()) {
@@ -116,7 +101,7 @@ bool CalibrationDao::saveSession(CalibrationSession &session,
         insertPoint.bindValue(QStringLiteral(":session_id"), session.id);
         insertPoint.bindValue(QStringLiteral(":raw_value"), point.rawValue);
         insertPoint.bindValue(QStringLiteral(":reference_value"), point.referenceValue);
-        insertPoint.bindValue(QStringLiteral(":note"), textOrEmpty(point.note));
+        insertPoint.bindValue(QStringLiteral(":note"), SqlBind::nonNullText(point.note));
 
         if (!insertPoint.exec()) {
             qWarning() << "CalibrationDao::saveSession (point):" << insertPoint.lastError().text();
@@ -191,31 +176,4 @@ QList<CalibrationPoint> CalibrationDao::pointsForSession(int sessionId) const
         points.append(point);
     }
     return points;
-}
-
-int CalibrationDao::countForSensor(int sensorId) const
-{
-    QSqlQuery query(m_db);
-    query.prepare(QStringLiteral(
-        "SELECT COUNT(*) FROM calibration_session WHERE sensor_id = :sensor_id"));
-    query.bindValue(QStringLiteral(":sensor_id"), sensorId);
-
-    if (!query.exec()) {
-        qWarning() << "CalibrationDao::countForSensor:" << query.lastError().text();
-        return -1;
-    }
-    return query.next() ? query.value(0).toInt() : -1;
-}
-
-bool CalibrationDao::removeSession(int id)
-{
-    QSqlQuery query(m_db);
-    query.prepare(QStringLiteral("DELETE FROM calibration_session WHERE id = :id"));
-    query.bindValue(QStringLiteral(":id"), id);
-
-    if (!query.exec()) {
-        qWarning() << "CalibrationDao::removeSession:" << query.lastError().text();
-        return false;
-    }
-    return query.numRowsAffected() > 0;
 }

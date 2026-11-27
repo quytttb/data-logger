@@ -64,15 +64,14 @@ void FtpWorker::stop() {
 }
 
 void FtpWorker::onHeartbeat() {
-    if (m_running) emit workerHeartbeat("FtpWorker");
+    if (m_running) emit heartbeat("FtpWorker");
 }
 
 void FtpWorker::tick() {
     if (!m_running)
         return;
-    QString cfgAddr, cfgUser, cfgPass, cfgRemote;
-    int cfgPort = kDefaultPort;
-    snapshotConfig(&cfgAddr, &cfgPort, &cfgUser, &cfgPass, &cfgRemote);
+    QString cfgAddr, cfgRemote;
+    snapshotConfig(&cfgAddr, nullptr, nullptr, nullptr, &cfgRemote);
     if (cfgAddr.isEmpty()) return;
 
     QList<ReportLog> pending;
@@ -110,19 +109,13 @@ bool FtpWorker::uploadFile(const QString &localPath, const QString &remoteDir, Q
         return false;
     }
 
-    // H-2 fix: ghép path an toàn — remoteDir có thể kết thúc bằng '/' khiến
-    // path ra "dir//file" (một số FTP server từ chối).
-    QString dir = remoteDir;
-    while (dir.endsWith(QLatin1Char('/')) && dir.size() > 1)
-        dir.chop(1);
-
     FtpClient client(kUploadTimeoutMs);
     QString clientError;
     QString snapAddr, snapUser, snapPass;
-    int snapPort = kDefaultPort;
+    int snapPort = AppDefaults::ftpPort;
     snapshotConfig(&snapAddr, &snapPort, &snapUser, &snapPass, nullptr);
-    if (client.upload(snapAddr, snapPort > 0 ? snapPort : kDefaultPort,
-                      snapUser, snapPass, dir, localPath, &clientError)) {
+    if (client.upload(snapAddr, snapPort > 0 ? snapPort : AppDefaults::ftpPort,
+                      snapUser, snapPass, remoteDir, localPath, &clientError)) {
         return true;
     }
     if (error)

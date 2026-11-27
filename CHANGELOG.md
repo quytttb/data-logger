@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Central Logger chuyển sang chỉ đọc: `GET /api/v1/config` là luồng Add/Reload,
+  live qua Modbus; edge giữ nguyên `POST /config`, token, phân quyền và schema cho
+  client khác. `GET /config` bổ sung (additive) `analog_ids` / `parent_id` /
+  `di_type` cho DI active để Central ghép nhãn attach-DI và mã TT10; Central cũ
+  bỏ qua các khóa này. Cập nhật README, AGENTS, contract hai repo, hướng dẫn,
+  catalogue/datasheet và PDF.
+- Vá lỗi build trong working tree: `AppDefaultsQml`, gỡ `locale_options_test`,
+  bỏ vết `Sensor::diType`, connect signal worker đã gỡ, thiếu `<QVariant>`, và
+  test timezone dùng `TimezoneOptions::indexOf` đã bỏ.
 - Modbus TCP map v2: truyền mã TT10 riêng với cờ valid/alarm/stale;
   dùng status từ payload, không biến cảnh báo ngưỡng thành lỗi thiết bị.
   Central chỉ hỗ trợ v1 sẽ không đọc được map mới.

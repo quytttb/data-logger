@@ -12,7 +12,6 @@ public:
     bool insert(ReportLog &log);
     bool updateStatus(int id, const QString &status, int retryCount = -1);
     QList<ReportLog> loadPending(int maxRetry = 5);
-    bool resetFailedRetries();
 
     // Retention (RetentionWorker): completed reports older than @p cutoff.
     QList<ReportLog> loadOlderThan(const QDateTime &cutoff, int limit = 200);

@@ -1,6 +1,8 @@
 qt_add_library(data STATIC
     db/Database.cpp
     db/Database.h
+    db/SqlBind.h
+    db/TimeCodec.h
     models/AppConfig.h
     models/Sensor.h
     models/SensorData.h
@@ -26,12 +28,5 @@ qt_add_library(data STATIC
 )
 
 target_include_directories(data PUBLIC ${CMAKE_SOURCE_DIR}/src)
-target_include_directories(data PRIVATE
-    ${CMAKE_CURRENT_SOURCE_DIR}
-    ${CMAKE_CURRENT_SOURCE_DIR}/db
-    ${CMAKE_CURRENT_SOURCE_DIR}/repositories
-)
 
 target_link_libraries(data PUBLIC Qt6::Core Qt6::Sql utils)
-
-add_library(datalogger::data ALIAS data)

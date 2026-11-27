@@ -4,6 +4,7 @@
 #include "AuthService.h"
 #include "SensorListModel.h"
 #include "data/db/Database.h"
+#include "data/db/SqlBind.h"
 #include "data/db/TimeCodec.h"
 #include "data/models/Sensor.h"
 #include "data/repositories/AppConfigDao.h"
@@ -12,8 +13,6 @@
 #include "utils/calc/CalibrationMath.h"
 
 #include <QJsonObject>
-#include <QVariantMap>
-#include <QtDebug>
 #include <cmath>
 
 IMPLEMENT_QML_SINGLETON(CalibrationController)
@@ -37,15 +36,12 @@ bool parseNumber(const QVariant &value, double *out, bool *empty)
         break;
     }
 
-    QString text = value.toString().trimmed();
+    const QString text = value.toString().trimmed();
     if (text.isEmpty()) {
         *empty = true;
         return false;
     }
-    text.replace(QLatin1Char(','), QLatin1Char('.'));
-    bool ok = false;
-    *out = text.toDouble(&ok);
-    return ok && std::isfinite(*out);
+    return CalibrationMath::parseLocaleDouble(text, out);
 }
 
 // Chuyển QVariantList từ QML thành điểm. Bỏ qua dòng hoàn toàn trống để người
@@ -81,13 +77,11 @@ bool collectPoints(const QVariantList &input, QList<CalibrationMath::Point> *out
     return true;
 }
 
-QVariantMap failure(const QString &error, const QString &title = QString())
+QVariantMap failure(const QString &error)
 {
     QVariantMap out;
     out.insert(QStringLiteral("ok"), false);
     out.insert(QStringLiteral("error"), error);
-    if (!title.isEmpty())
-        out.insert(QStringLiteral("title"), title);
     return out;
 }
 
@@ -99,10 +93,8 @@ QVariantMap sessionToMap(const CalibrationSession &session)
     map.insert(QStringLiteral("pointCount"), session.pointCount);
     map.insert(QStringLiteral("a"), session.a);
     map.insert(QStringLiteral("b"), session.b);
-    map.insert(QStringLiteral("r2"), session.r2.has_value()
-                  ? QVariant(*session.r2) : QVariant());
-    map.insert(QStringLiteral("maxResidual"), session.maxResidual.has_value()
-                  ? QVariant(*session.maxResidual) : QVariant());
+    map.insert(QStringLiteral("r2"), SqlBind::optDoubleVariant(session.r2));
+    map.insert(QStringLiteral("maxResidual"), SqlBind::optDoubleVariant(session.maxResidual));
     map.insert(QStringLiteral("note"), session.note);
     map.insert(QStringLiteral("createdBy"), session.createdBy);
     map.insert(QStringLiteral("createdByUsername"), session.createdByUsername);
@@ -135,10 +127,8 @@ QVariantMap CalibrationController::fit(const QVariantList &points) const
     out.insert(QStringLiteral("pointCount"), parsed.size());
     out.insert(QStringLiteral("a"), result.a);
     out.insert(QStringLiteral("b"), result.b);
-    out.insert(QStringLiteral("r2"), result.r2.has_value()
-                  ? QVariant(*result.r2) : QVariant());
-    out.insert(QStringLiteral("maxResidual"), result.maxResidual.has_value()
-                  ? QVariant(*result.maxResidual) : QVariant());
+    out.insert(QStringLiteral("r2"), SqlBind::optDoubleVariant(result.r2));
+    out.insert(QStringLiteral("maxResidual"), SqlBind::optDoubleVariant(result.maxResidual));
     out.insert(QStringLiteral("residuals"), residuals);
     return out;
 }
@@ -218,20 +208,16 @@ QVariantList CalibrationController::sessionPoints(int sessionId) const
 QVariantMap CalibrationController::apply(int sensorId, const QVariantList &points,
                                          const QString &note)
 {
-    const AuditTrail::Actor actor = AuditTrail::localActor();
-
-    if (!AuthService::authorize(Permission::Calibrate)) {
-        AuditLogEntry denied = AuditTrail::entry(
-            actor, QStringLiteral("calibration.apply"), QStringLiteral("sensor"),
-            QString::number(sensorId), AuditResult::Denied,
-            AuditTrail::snapshot({{QStringLiteral("reason"),
-                                   QStringLiteral("missing_permission")}}));
-        AuditTrail::appendStandalone(denied);
+    if (!AuditTrail::checkOrRecordDenied(Permission::Calibrate, QStringLiteral("calibration.apply"),
+                                         QStringLiteral("sensor"),
+                                         QStringLiteral("missing_permission"),
+                                         QString::number(sensorId))) {
         emit messageSent(QStringLiteral("Permission denied"),
                          QStringLiteral("Only operators and administrators can "
                                         "calibrate sensors."));
         return failure(QStringLiteral("Permission denied."));
     }
+    const AuditTrail::Actor actor = AuditTrail::localActor();
 
     QList<CalibrationMath::Point> parsed;
     QString parseError;
@@ -263,22 +249,22 @@ QVariantMap CalibrationController::apply(int sensorId, const QVariantList &point
         SensorDao sensorDao(db);
         CalibrationDao calibrationDao(db);
         AppConfigDao configDao(db);
-        QSqlDatabase &sql = db.get();
 
         // Đọc cảm biến sau khi bắt đầu transaction để không ghi đè cấu hình
         // đã đổi đồng thời bằng snapshot cũ.
-        const bool began = sql.transaction();
-        Sensor sensor = began ? sensorDao.loadById(sensorId) : Sensor{};
-        if (!began) {
-            failureText = QStringLiteral("Could not start the calibration transaction.");
-        } else if (sensor.id == 0) {
-            failureText = QStringLiteral("Sensor not found.");
-        } else if (sensor.sensorType != SensorType::Analog) {
-            failureText = QStringLiteral("Calibration applies only to analog sensors.");
-        } else {
+        ok = AuditTrail::runWithAudit(db.get(), [&](QSqlDatabase &sql) {
+            Sensor sensor = sensorDao.loadById(sensorId);
+            if (sensor.id == 0) {
+                failureText = QStringLiteral("Sensor not found.");
+                return false;
+            }
+            if (sensor.sensorType != SensorType::Analog) {
+                failureText = QStringLiteral("Calibration applies only to analog sensors.");
+                return false;
+            }
+
             const QString previousCoefficient = sensor.coefficient;
-            sensor.coefficient = CalibrationMath::coefficientJson(fitResult.a,
-                                                                  fitResult.b);
+            sensor.coefficient = CalibrationMath::coefficientJson(fitResult.a, fitResult.b);
 
             CalibrationSession session;
             session.sensorId = sensorId;
@@ -291,36 +277,32 @@ QVariantMap CalibrationController::apply(int sensorId, const QVariantList &point
             session.createdBy = actor.userId;
             session.createdByUsername = actor.username;
 
-            ok = calibrationDao.saveSession(session, dbPoints);
-            if (ok)
-                ok = sensorDao.save(sensor);
-            if (ok)
-                ok = configDao.bumpRevision() >= 0;
-            if (ok) {
-                QJsonObject detail = AuditTrail::changes(
-                    {{QStringLiteral("coefficient"),
-                      AuditTrail::safeCoefficient(previousCoefficient),
-                      AuditTrail::safeCoefficient(sensor.coefficient)}});
-                detail.insert(QStringLiteral("coefficientChanged"),
-                              previousCoefficient != sensor.coefficient);
-                detail.insert(QStringLiteral("pointCount"), parsed.size());
-                if (fitResult.r2.has_value())
-                    detail.insert(QStringLiteral("r2"), *fitResult.r2);
-                if (fitResult.maxResidual.has_value())
-                    detail.insert(QStringLiteral("maxResidual"), *fitResult.maxResidual);
-                // Ghi chú tự do chỉ lưu trong phiên, không sao chép vào audit:
-                // người vận hành có thể vô tình nhập dữ liệu nhạy cảm.
-                AuditLogEntry entry = AuditTrail::entry(
-                    actor, QStringLiteral("calibration.apply"), QStringLiteral("sensor"),
-                    QString::number(sensorId), AuditResult::Ok, detail);
-                ok = AuditTrail::append(sql, entry);
-            }
-            if (ok)
-                ok = sql.commit();
+            if (!calibrationDao.saveSession(session, dbPoints)
+                || !sensorDao.save(sensor)
+                || configDao.bumpRevision() < 0)
+                return false;
+
+            QJsonObject detail = AuditTrail::changes(
+                {{QStringLiteral("coefficient"),
+                  AuditTrail::safeCoefficient(previousCoefficient),
+                  AuditTrail::safeCoefficient(sensor.coefficient)}});
+            detail.insert(QStringLiteral("coefficientChanged"),
+                          previousCoefficient != sensor.coefficient);
+            detail.insert(QStringLiteral("pointCount"), parsed.size());
+            if (fitResult.r2.has_value())
+                detail.insert(QStringLiteral("r2"), *fitResult.r2);
+            if (fitResult.maxResidual.has_value())
+                detail.insert(QStringLiteral("maxResidual"), *fitResult.maxResidual);
+            // Ghi chú tự do chỉ lưu trong phiên, không sao chép vào audit:
+            // người vận hành có thể vô tình nhập dữ liệu nhạy cảm.
+            AuditLogEntry entry = AuditTrail::entry(
+                actor, QStringLiteral("calibration.apply"), QStringLiteral("sensor"),
+                QString::number(sensorId), AuditResult::Ok, detail);
+            if (!AuditTrail::append(sql, entry))
+                return false;
             sessionId = session.id;
-        }
-        if (began && !ok)
-            sql.rollback();
+            return true;
+        });
     }
 
     if (!ok) {
@@ -332,7 +314,6 @@ QVariantMap CalibrationController::apply(int sensorId, const QVariantList &point
     // này cũng khiến MonitorController khởi động lại polling với coefficient mới.
     if (SensorListModel *model = SensorListModel::instance())
         model->refresh();
-    emit changed(sensorId);
     emit messageSent(QStringLiteral("Success"),
                      QStringLiteral("Calibration applied to sensor #%1.").arg(sensorId));
 
@@ -342,9 +323,7 @@ QVariantMap CalibrationController::apply(int sensorId, const QVariantList &point
     out.insert(QStringLiteral("pointCount"), parsed.size());
     out.insert(QStringLiteral("a"), fitResult.a);
     out.insert(QStringLiteral("b"), fitResult.b);
-    out.insert(QStringLiteral("r2"), fitResult.r2.has_value()
-                  ? QVariant(*fitResult.r2) : QVariant());
-    out.insert(QStringLiteral("maxResidual"), fitResult.maxResidual.has_value()
-                  ? QVariant(*fitResult.maxResidual) : QVariant());
+    out.insert(QStringLiteral("r2"), SqlBind::optDoubleVariant(fitResult.r2));
+    out.insert(QStringLiteral("maxResidual"), SqlBind::optDoubleVariant(fitResult.maxResidual));
     return out;
 }

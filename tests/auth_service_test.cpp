@@ -316,8 +316,6 @@ private slots:
         QVERIFY(waitIdle(auth));
         QVERIFY(auth.authenticated());
 
-        QVERIFY(!auth.setUserActive(admin.id, false));
-        QVERIFY(!auth.setUserRole(admin.id, QStringLiteral("viewer")));
         QVERIFY(!auth.updateUser(admin.id, QStringLiteral("Admin"), QStringLiteral("viewer"), true));
         QVERIFY(!auth.updateUser(admin.id, QStringLiteral("Admin"), QStringLiteral("admin"), false));
         QVERIFY(!auth.deleteUser(admin.id));
@@ -352,7 +350,7 @@ private slots:
             QVERIFY(!user.contains(QStringLiteral("password")));
         }
 
-        QVERIFY(auth.setUserActive(target.id, false));
+        QVERIFY(auth.updateUser(target.id, target.displayName, QStringLiteral("viewer"), false));
         {
             ScopedDbConnection db;
             UserAccountDao dao(db);
@@ -361,7 +359,7 @@ private slots:
             QVERIFY(!stored->active);
         }
 
-        QVERIFY(auth.setUserRole(target.id, QStringLiteral("operator")));
+        QVERIFY(auth.updateUser(target.id, target.displayName, QStringLiteral("operator"), false));
         {
             ScopedDbConnection db;
             UserAccountDao dao(db);
@@ -370,7 +368,7 @@ private slots:
             QCOMPARE(userRoleToString(stored->role), QStringLiteral("operator"));
         }
 
-        QVERIFY(auth.setUserActive(target.id, true));
+        QVERIFY(auth.updateUser(target.id, target.displayName, QStringLiteral("operator"), true));
         {
             ScopedDbConnection db;
             UserAccountDao dao(db);

@@ -3,6 +3,7 @@
 #include "utils/chart/Downsampler.h"
 #include <QSqlDatabase>
 #include <QList>
+#include <QStringList>
 #include <QVector>
 #include <QDateTime>
 #include <optional>
@@ -43,9 +44,6 @@ public:
     };
     WindowAggregate aggregateWindow(int sensorId,
                                     const QDateTime &from, const QDateTime &to);
-
-    // Cleanup old records (keep last N days)
-    int deleteOlderThan(const QDateTime &cutoff);
 
     // Chunked variant (RetentionWorker) — deletes at most @p chunkSize rows per
     // transaction so a bulk purge never holds a write-lock on the WAL long

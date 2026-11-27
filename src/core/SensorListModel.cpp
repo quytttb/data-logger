@@ -72,7 +72,6 @@ QHash<int, QByteArray> SensorListModel::roleNames() const {
         {DecimalsRole,         "decimals"},
         {SensorTypeRole,       "sensorType"},
         {ActiveRole,           "active"},
-        {DiTypeRole,           "diType"},
         {SensorSymbolRole,     "sensorSymbol"},
         {DisplayNameRole,      "displayName"},
         {TransmitEnabledRole,  "transmitEnabled"},
@@ -98,7 +97,6 @@ QVariant SensorListModel::data(const QModelIndex &index, int role) const {
     case DecimalsRole:        return s.decimals;
     case SensorTypeRole:      return sensorTypeToString(s.sensorType);
     case ActiveRole:          return s.active;
-    case DiTypeRole:          return s.diType;
     case SensorSymbolRole:    return s.sensorSymbol;
     case DisplayNameRole:     return SensorSymbols::displayLabel(s.sensorSymbol, s.name);
     case TransmitEnabledRole: return s.transmitEnabled;
@@ -125,7 +123,6 @@ QVariantMap SensorListModel::sensorToVariant(const Sensor &s) const {
     m["decimals"]        = s.decimals;
     m["sensorType"]      = sensorTypeToString(s.sensorType);
     m["active"]          = s.active;
-    m["diType"]          = s.diType;
     m["transmitEnabled"] = s.transmitEnabled;
     return m;
 }
@@ -195,7 +192,6 @@ Sensor SensorListModel::variantToSensor(const QVariantMap &p, int existingId) co
     s.decimals       = p.value("decimals", 4).toInt();
     s.sensorType     = sensorTypeFromString(p.value("sensorType", "ANALOG").toString());
     s.active         = p.value("active", true).toBool();
-    s.diType         = p.value("diType").toString();
     if (p.contains(QStringLiteral("transmitEnabled")))
         s.transmitEnabled = p.value("transmitEnabled").toBool();
     return s;
@@ -312,7 +308,6 @@ bool SensorListModel::updateSensor(int id, const QVariantMap &props) {
             {QStringLiteral("sensorType"), sensorTypeToString(existing.sensorType),
              sensorTypeToString(s.sensorType)},
             {QStringLiteral("active"), existing.active, s.active},
-            {QStringLiteral("diType"), existing.diType, s.diType},
             {QStringLiteral("transmitEnabled"), existing.transmitEnabled, s.transmitEnabled},
         });
         if (existing.coefficient != s.coefficient)
