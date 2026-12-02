@@ -191,17 +191,20 @@ void TesterWorker::doScanSlavesByAddr(int startAddr, int endAddr, int registersP
                                        int slaveId, const QString &dataFormat) {
     if (!m_connected || !m_client) {
         emit messageSent(QStringLiteral("Error"), QStringLiteral("Not connected."));
+        emit scanFinished(); // controller có thể đã chuyển sang Scanning khi slot tới
         return;
     }
     if (startAddr > endAddr) {
         emit messageSent(QStringLiteral("Error"),
                           QStringLiteral("Start address must be \u2264 end address."));
+        emit scanFinished();
         return;
     }
     if (checkBusy("Scan")) { emit scanFinished(); return; }
 
     const QString reg = ModbusCodec::normalizeRegisterType(registerType);
 
+    ++m_scanGeneration;
     m_scanning = true;
     m_scanStep  = qMax(1, registersPerRead);
     m_scanTotal = (endAddr - startAddr) / m_scanStep + 1;
@@ -228,21 +231,47 @@ void TesterWorker::scanAddrStep() {
 
     QModbusDataUnit request(m_scanRegEnum, addr, count);
     auto *reply = m_client->sendReadRequest(request, m_scanSlave);
-    if (!reply) { scanAddrStep(); return; }
+    if (!reply) {
+        emit messageSent(QStringLiteral("Error"),
+                         QStringLiteral("Unable to send Modbus scan request."));
+        finishScan();
+        return;
+    }
 
-    m_awaiter.sendAndAwait(reply, kReplyWaitMs, [this, addr](QModbusReply *reply, bool timedOut) {
-        if (timedOut || !reply) { scanAddrStep(); return; }
+    const quint64 generation = m_scanGeneration;
+    m_awaiter.sendAndAwait(reply, kReplyWaitMs, [this, addr, generation](QModbusReply *reply, bool timedOut) {
+        // Stop/reconnect tăng generation; bỏ toàn bộ result/continuation muộn
+        // của scan đã hủy, không ảnh hưởng lệnh ghi độc lập.
+        if (!m_scanning || generation != m_scanGeneration)
+            return;
+        if (timedOut || !reply) {
+            queueScanAddrStep(generation);
+            return;
+        }
         if (reply->error() == QModbusDevice::NoError) {
             const double raw = ModbusCodec::decodeDataUnit(
                 reply->result(), m_scanDataType, m_scanDataFormat);
             emit scanResultByAddress(addr, formatDecodedValue(raw, m_scanDataType));
         }
-        scanAddrStep();
+        queueScanAddrStep(generation);
     });
 }
 
+void TesterWorker::queueScanAddrStep(quint64 generation) {
+    QMetaObject::invokeMethod(this, [this, generation] {
+        if (m_scanning && generation == m_scanGeneration)
+            scanAddrStep();
+    }, Qt::QueuedConnection);
+}
+
 void TesterWorker::doStopScan() {
-    m_scanning = false;
+    if (!m_scanning)
+        return;
+    ++m_scanGeneration;
+    // Khi m_scanning=true, invariant 1-in-flight bảo đảm awaiter thuộc scan;
+    // vì vậy không thể hủy nhầm write đang chạy.
+    m_awaiter.abort();
+    finishScan();
 }
 
 // ── Helpers ────────────────────────────────────────────────────────────────

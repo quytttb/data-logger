@@ -17,6 +17,7 @@
 #include <QNetworkReply>
 #include <QNetworkRequest>
 #include <QSignalSpy>
+#include <QSqlError>
 #include <QSqlQuery>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -51,7 +52,8 @@ int insertAnalogSensor(QSqlDatabase &db,
                        const QString &name,
                        std::optional<double> minThreshold = std::nullopt,
                        std::optional<double> maxThreshold = std::nullopt,
-                       bool active = true)
+                       bool active = true,
+                       int registerAddress = 0)
 {
     Sensor s;
     s.sensorType = SensorType::Analog;
@@ -59,7 +61,7 @@ int insertAnalogSensor(QSqlDatabase &db,
     s.sensorSymbol = QStringLiteral("");
     s.unit = QStringLiteral("mg/L");
     s.slaveId = 1;
-    s.registerAddress = 0;
+    s.registerAddress = registerAddress;
     s.minThreshold = minThreshold;
     s.maxThreshold = maxThreshold;
     s.active = active;
@@ -70,7 +72,7 @@ int insertAnalogSensor(QSqlDatabase &db,
 }
 
 int insertDigitalSensor(QSqlDatabase &db, SensorType type, const QString &name,
-                        bool active = true)
+                         bool active = true, int registerAddress = 0)
 {
     Sensor s;
     s.sensorType = type;
@@ -78,7 +80,7 @@ int insertDigitalSensor(QSqlDatabase &db, SensorType type, const QString &name,
     s.sensorSymbol = QStringLiteral("");
     s.unit = QStringLiteral("");
     s.slaveId = 1;
-    s.registerAddress = 0;
+    s.registerAddress = registerAddress;
     s.active = active;
     SensorDao dao(db);
     if (!dao.save(s))
@@ -635,24 +637,29 @@ private slots:
     void httpGetSnapshotIsSufficientForReadOnlyClient()
     {
         int analogA = 0, analogB = 0, analogInactive = 0;
-        int diLinked = 0, diUnlinked = 0, doId = 0;
+        int diLinked = 0, diUnlinked = 0, diInactive = 0, doId = 0;
         {
             ScopedDbConnection db;
             analogA = insertAnalogSensor(db.get(), QStringLiteral("pH"), 6.0, 9.0);
             analogB = insertAnalogSensor(db.get(), QStringLiteral("TSS"), std::nullopt, 150.0);
             analogInactive = insertAnalogSensor(db.get(), QStringLiteral("Disabled"),
                                                 0.0, 10.0, /*active=*/false);
-            diLinked = insertDigitalSensor(db.get(), SensorType::DI, QStringLiteral("Pump fault"));
+            diLinked = insertDigitalSensor(db.get(), SensorType::DI,
+                                           QStringLiteral("Pump fault"), true, 470);
             diUnlinked = insertDigitalSensor(db.get(), SensorType::DI, QStringLiteral("Door"));
+            diInactive = insertDigitalSensor(db.get(), SensorType::DI,
+                                             QStringLiteral("Disabled DI"), false, 471);
             doId = insertDigitalSensor(db.get(), SensorType::DO, QStringLiteral("Relay"));
             QVERIFY(analogA > 0 && analogB > 0 && analogInactive > 0);
-            QVERIFY(diLinked > 0 && diUnlinked > 0 && doId > 0);
+            QVERIFY(diLinked > 0 && diUnlinked > 0 && diInactive > 0 && doId > 0);
 
             // Thứ tự link = thứ tự analog_ids; parent_id lấy link đầu tiên.
             QVERIFY(attachDiLink(db.get(), analogA, diLinked, QStringLiteral("02")) > 0);
             QVERIFY(attachDiLink(db.get(), analogB, diLinked, QStringLiteral("03")) > 0);
             // Analog inactive không được xuất hiện trong analog_ids.
             QVERIFY(attachDiLink(db.get(), analogInactive, diLinked, QStringLiteral("04")) > 0);
+            // DI inactive vẫn có thể tồn tại trong DB nhưng không nhận field liên kết trên wire.
+            QVERIFY(attachDiLink(db.get(), analogA, diInactive, QStringLiteral("05")) > 0);
         }
 
         RestApiService rest(nullptr);
@@ -701,7 +708,7 @@ private slots:
                  config.value(QStringLiteral("modbus_tcp_unit_id")).toInt());
 
         const QJsonArray sensors = root.value(QStringLiteral("sensors")).toArray();
-        QCOMPARE(sensors.size(), 6);
+        QCOMPARE(sensors.size(), 7);
         auto sensorById = [&sensors](int id) -> QJsonObject {
             for (const QJsonValue &v : sensors) {
                 const QJsonObject o = v.toObject();
@@ -732,6 +739,8 @@ private slots:
         QVERIFY(linked.contains(QStringLiteral("unit")));
         QVERIFY(linked.value(QStringLiteral("active")).toBool());
         QVERIFY(linked.contains(QStringLiteral("register_address")));
+        QCOMPARE(linked.value(QStringLiteral("register_address")).toInt(), 470);
+        QVERIFY(linked.value(QStringLiteral("register_address")).toInt() != analogA);
         QVERIFY(linked.contains(QStringLiteral("slave_id")));
         QVERIFY(!linked.contains(QStringLiteral("min_threshold")));
         QVERIFY(!linked.contains(QStringLiteral("max_threshold")));
@@ -749,6 +758,14 @@ private slots:
         QVERIFY(!unlinked.contains(QStringLiteral("parent_id")));
         QVERIFY(!unlinked.contains(QStringLiteral("di_type")));
 
+        // DI inactive không xuất các field DI additive, dù bảng link có bản ghi.
+        const QJsonObject inactiveDi = sensorById(diInactive);
+        QVERIFY(!inactiveDi.value(QStringLiteral("active")).toBool());
+        QCOMPARE(inactiveDi.value(QStringLiteral("register_address")).toInt(), 471);
+        QVERIFY(!inactiveDi.contains(QStringLiteral("analog_ids")));
+        QVERIFY(!inactiveDi.contains(QStringLiteral("parent_id")));
+        QVERIFY(!inactiveDi.contains(QStringLiteral("di_type")));
+
         // DO không nhận field DI và không có ngưỡng.
         const QJsonObject out = sensorById(doId);
         QCOMPARE(out.value(QStringLiteral("sensor_type")).toString(), QStringLiteral("DO"));
@@ -757,6 +774,165 @@ private slots:
         QVERIFY(!out.contains(QStringLiteral("di_type")));
         QVERIFY(!out.contains(QStringLiteral("min_threshold")));
         QVERIFY(!out.contains(QStringLiteral("max_threshold")));
+    }
+
+    void httpGetReturns500WhenSensorCatalogQueryFailsAndRecovers()
+    {
+        QString sensorSchema;
+        QString linkSchema;
+        {
+            ScopedDbConnection db;
+            QSqlQuery schema(db);
+            schema.prepare(QStringLiteral(
+                "SELECT sql FROM sqlite_master WHERE type='table' AND name=:name"));
+
+            schema.bindValue(QStringLiteral(":name"), QStringLiteral("sensor"));
+            QVERIFY(schema.exec());
+            QVERIFY(schema.next());
+            sensorSchema = schema.value(0).toString();
+            QVERIFY(!sensorSchema.isEmpty());
+
+            schema.finish();
+            schema.bindValue(QStringLiteral(":name"), QStringLiteral("analog_digital_link"));
+            QVERIFY(schema.exec());
+            QVERIFY(schema.next());
+            linkSchema = schema.value(0).toString();
+            QVERIFY(!linkSchema.isEmpty());
+        }
+
+        RestApiService rest(nullptr);
+        rest.start(QStringLiteral("127.0.0.1"), 0, QStringLiteral("edge-secret-token"));
+        QVERIFY(rest.isListening());
+
+        QNetworkAccessManager nam;
+        nam.setProxy(QNetworkProxy::NoProxy);
+        const QUrl configUrl(QStringLiteral("http://127.0.0.1:%1/api/v1/config")
+                                 .arg(rest.listeningPort()));
+        auto getStatus = [&]() -> int {
+            QNetworkRequest req(configUrl);
+            req.setRawHeader("Authorization", "Bearer edge-secret-token");
+            QNetworkReply *reply = nam.get(req);
+            QSignalSpy done(reply, &QNetworkReply::finished);
+            if (!reply->isFinished())
+                done.wait(3000);
+            const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            reply->deleteLater();
+            return status;
+        };
+
+        // Catalog rỗng là snapshot hợp lệ, không được nhầm với lỗi SELECT.
+        QCOMPARE(getStatus(), 200);
+
+        // Ưu tiên cả hai nhánh đọc strict: lỗi link và lỗi sensor đều giữ đường HTTP 500.
+        {
+            ScopedDbConnection db;
+            QSqlQuery ddl(db);
+            QVERIFY(ddl.exec(QStringLiteral("DROP TABLE analog_digital_link")));
+        }
+        QCOMPARE(getStatus(), 500);
+        {
+            ScopedDbConnection db;
+            QSqlQuery ddl(db);
+            QVERIFY2(ddl.exec(linkSchema), qPrintable(ddl.lastError().text()));
+        }
+        QCOMPARE(getStatus(), 200);
+
+        {
+            ScopedDbConnection db;
+            QSqlQuery ddl(db);
+            QVERIFY(ddl.exec(QStringLiteral("DROP TABLE sensor")));
+        }
+        QCOMPARE(getStatus(), 500);
+        {
+            ScopedDbConnection db;
+            QSqlQuery ddl(db);
+            QVERIFY2(ddl.exec(sensorSchema), qPrintable(ddl.lastError().text()));
+        }
+        QCOMPARE(getStatus(), 200);
+
+        rest.stop();
+    }
+
+    void httpGetDoesNotBackfillLegacyConfigOrCreateMissingRow()
+    {
+        int revisionBefore = -1;
+        {
+            ScopedDbConnection db;
+            QSqlQuery raw(db);
+            QVERIFY(raw.exec(QStringLiteral(
+                "UPDATE app_config SET station_code='', timezone=''")));
+            QCOMPARE(raw.numRowsAffected(), 1);
+            QVERIFY(raw.exec(QStringLiteral(
+                "SELECT station_code, timezone, config_revision FROM app_config LIMIT 1")));
+            QVERIFY(raw.next());
+            QCOMPARE(raw.value(0).toString(), QString{});
+            QCOMPARE(raw.value(1).toString(), QString{});
+            revisionBefore = raw.value(2).toInt();
+        }
+
+        RestApiService rest(nullptr);
+        rest.start(QStringLiteral("127.0.0.1"), 0, QStringLiteral("edge-secret-token"));
+        QVERIFY(rest.isListening());
+
+        QNetworkAccessManager nam;
+        nam.setProxy(QNetworkProxy::NoProxy);
+        const QUrl configUrl(QStringLiteral("http://127.0.0.1:%1/api/v1/config")
+                                 .arg(rest.listeningPort()));
+        auto sendGet = [&]() -> std::pair<int, QByteArray> {
+            QNetworkRequest req(configUrl);
+            req.setRawHeader("Authorization", "Bearer edge-secret-token");
+            QNetworkReply *reply = nam.get(req);
+            QSignalSpy done(reply, &QNetworkReply::finished);
+            if (!reply->isFinished())
+                done.wait(3000);
+            const int status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            const QByteArray body = reply->readAll();
+            reply->deleteLater();
+            return {status, body};
+        };
+
+        const auto [legacyStatus, legacyBody] = sendGet();
+        QCOMPARE(legacyStatus, 200);
+        const QJsonObject legacyRoot = QJsonDocument::fromJson(legacyBody).object();
+        QCOMPARE(legacyRoot.value(QStringLiteral("revision")).toInt(-1), revisionBefore);
+        QVERIFY(!legacyRoot.value(QStringLiteral("station_code")).toString().trimmed().isEmpty());
+        QVERIFY(!legacyBody.contains("original-token-secret"));
+        QVERIFY(!legacyBody.contains("encrypted-ftp-secret"));
+        QVERIFY(!legacyBody.contains("edge-secret-token"));
+
+        // Đo trực tiếp bằng SQL: không gọi load(), vì load() được phép backfill legacy.
+        {
+            ScopedDbConnection db;
+            QSqlQuery raw(db);
+            QVERIFY(raw.exec(QStringLiteral(
+                "SELECT station_code, timezone, config_revision FROM app_config LIMIT 1")));
+            QVERIFY(raw.next());
+            QCOMPARE(raw.value(0).toString(), QString{});
+            QCOMPARE(raw.value(1).toString(), QString{});
+            QCOMPARE(raw.value(2).toInt(), revisionBefore);
+            QVERIFY(raw.exec(QStringLiteral("SELECT COUNT(*) FROM audit_log")));
+            QVERIFY(raw.next());
+            QCOMPARE(raw.value(0).toInt(), 0);
+
+            QVERIFY(raw.exec(QStringLiteral("DELETE FROM app_config")));
+            QCOMPARE(raw.numRowsAffected(), 1);
+        }
+
+        const auto [missingStatus, missingBody] = sendGet();
+        QCOMPARE(missingStatus, 500);
+        QVERIFY(!missingBody.contains("edge-secret-token"));
+        {
+            ScopedDbConnection db;
+            QSqlQuery raw(db);
+            QVERIFY(raw.exec(QStringLiteral("SELECT COUNT(*) FROM app_config")));
+            QVERIFY(raw.next());
+            QCOMPARE(raw.value(0).toInt(), 0);
+            QVERIFY(raw.exec(QStringLiteral("SELECT COUNT(*) FROM audit_log")));
+            QVERIFY(raw.next());
+            QCOMPARE(raw.value(0).toInt(), 0);
+        }
+
+        rest.stop();
     }
 
     void readOnlyClientDoesNotMutateDevice()

@@ -2,18 +2,7 @@
 #include <QDateTime>
 #include <QQmlEngine>
 #include "tt10/SensorSymbols.h"
-
-namespace {
-QString statusLabel(const QString &code)
-{
-    if (code == QLatin1String("00")) return QStringLiteral("Measuring");
-    if (code == QLatin1String("01")) return QStringLiteral("Calibrating");
-    if (code == QLatin1String("02")) return QStringLiteral("Error");
-    if (code == QLatin1String("03")) return QStringLiteral("Maintenance");
-    if (code == QLatin1String("ON") || code == QLatin1String("OFF")) return code;
-    return QStringLiteral("Unknown");
-}
-}
+#include "utils/tt10/Tt10Status.h"
 
 IMPLEMENT_QML_SINGLETON(MonitorModel)
 
@@ -57,7 +46,7 @@ QVariant MonitorModel::data(const QModelIndex &index, int role) const {
     case SensorTypeRole: return it.sensorType;
     case SensorSymbolRole: return it.sensorSymbol;
     case DisplayNameRole:   return SensorSymbols::displayLabel(it.sensorSymbol, it.name);
-    case StatusLabelRole:   return statusLabel(it.status);
+    case StatusLabelRole:   return Tt10Status::cardStatusLabel(it.status);
     default:             return {};
     }
 }
@@ -135,10 +124,11 @@ void MonitorModel::setAllStatus(const QString &status) {
     for (auto &it : m_items) {
         it.status = status;
         if (status.isEmpty()) {
-            it.value = QStringLiteral("---");
-            it.rawValue = QStringLiteral("---");
+            it.value = kNoValue;
+            it.rawValue = kNoValue;
             it.isAlarm = false;
             it.alarmType.clear();
+            it.diStates.clear();
         }
     }
     emit dataChanged(index(0, 0), index(m_items.size() - 1, 0), {});

@@ -8,6 +8,7 @@
 #include "network/modbus/ModbusWorker.h"
 #include "network/workers/DatabaseWorker.h"
 #include "utils/system/AppPaths.h"
+#include "utils/tt10/Tt10Status.h"
 #include <QElapsedTimer>
 #include <QMutexLocker>
 #include <QSemaphore>
@@ -376,14 +377,16 @@ void MonitorController::finalizeStop() {
     }
     m_isPolling  = false;
     m_isStopping = false;
+    m_rtuConnected = false;
     if (m_mbtcp) m_mbtcp->setLoggerStatus(false, false);
+    markReadingsUnavailable();
+    m_model->setAllStatus({});
     applyStatus("ready", StatusIdle);
     emit pollingChanged();
     emit stoppingChanged();
     // Cổng serial đã được giải phóng hoàn toàn (stop() chạy xong, thread
     // đã chết) — Tester được phép mở port từ thời điểm này.
     emit pollingFullyStopped();
-    m_model->setAllStatus({});
     qInfo() << "Polling stopped.";
     // Ý định đã chốt lúc stopPolling: thực hiện đúng 1 lần rồi xóa.
     const AfterStop after = m_afterStop;
@@ -425,7 +428,10 @@ void MonitorController::stopPollingSync() {
     m_afterStop = AfterStop::Nothing;
     m_isPolling    = false;
     m_isStopping   = false;
+    m_rtuConnected = false;
     if (m_mbtcp) m_mbtcp->setLoggerStatus(false, false);
+    markReadingsUnavailable();
+    m_model->setAllStatus({});
     emit pollingFullyStopped();
 }
 void MonitorController::refreshSensors() {
@@ -479,12 +485,6 @@ void MonitorController::registerHeartbeat(const QString &workerName) {
         it->lastTime = QDateTime::currentMSecsSinceEpoch() / 1000.0;
         it->misses   = 0;
     }
-}
-
-void MonitorController::writeDo(int sensorId, bool value) {
-    if (!m_isPolling || !m_modbusWorker) return;
-    QMetaObject::invokeMethod(m_modbusWorker, "writeSingleCoil",
-                              Q_ARG(int, sensorId), Q_ARG(bool, value));
 }
 
 QVariantList MonitorController::getTrendBuffer(int sensorId) const {
@@ -541,11 +541,11 @@ void MonitorController::onDataReady(QVariantMap payload) {
     double value    = payload["value"].toDouble();
     double rawValue = payload["raw_value"].toDouble();
     QString recAt   = payload["recorded_at"].toString();
+    const QString status = payload.value("status").toString();
     bool isAlarm    = payload.value("is_alarm", false).toBool();
     QString alType  = payload.value("alarm_type").toString();
 
-    m_model->updateValue(sensorId, value, rawValue, recAt, isAlarm, alType, coloredDi,
-                         payload.value("status").toString());
+    m_model->updateValue(sensorId, value, rawValue, recAt, isAlarm, alType, coloredDi, status);
     cacheReading(payload);
     syncLinkedDigitalCards(payload);
     pushTrendPoint(sensorId, recAt, value);
@@ -554,13 +554,8 @@ void MonitorController::onDataReady(QVariantMap payload) {
         m_dbWorker->enqueue(payload); // enqueue is mutex-protected, safe to call directly
 
     if (m_mbtcp) {
-        const QString status = payload.value("status").toString();
-        bool ok = false;
-        const int code = status.toInt(&ok);
-        const bool knownStatus = ok && code >= 0 && code <= 3
-            && status == QStringLiteral("%1").arg(code, 2, 10, QLatin1Char('0'));
         m_mbtcp->updateValue(sensorId, float(value),
-                             knownStatus ? quint16(code) : ModbusTcpServerService::kStatusEmpty,
+                             Tt10Status::toRegisterCode(status, ModbusTcpServerService::kStatusEmpty),
                              isAlarm);
         for (const auto &diV : rawDi) {
             auto di = diV.toMap();
@@ -599,11 +594,16 @@ void MonitorController::onModbusError(QString msg) {
 }
 
 void MonitorController::onConnectionChanged(bool connected) {
+    if (!m_isPolling || m_isStopping) return;
     m_rtuConnected = connected;
     if (m_mbtcp) m_mbtcp->setLoggerStatus(m_isPolling, connected);
-    if (m_isStopping) return;
-    if (connected) applyStatus("monitoring", StatusOk);
-    else { applyStatus("connection_lost", StatusError); m_model->setAllStatus({}); markReadingsCacheErr(); }
+    if (connected) {
+        applyStatus("monitoring", StatusOk);
+    } else {
+        markReadingsUnavailable();
+        m_model->setAllStatus({});
+        applyStatus("connection_lost", StatusError);
+    }
 }
 
 void MonitorController::onModbusStopped() {
@@ -697,11 +697,11 @@ void MonitorController::finishRetry() {
     // Guard chống double-retry: scheduleRetry path !isPolling gọi trực tiếp,
     // trong khi async stop đang bay cũng có thể finalizeStop → finishRetry.
     if (m_retryTimer && m_retryTimer->isActive()) return;
-    // finalizeStop() đã bắn pollingChanged — ở đây chỉ đánh dấu ERR và
-    // khởi động retry timer (đúng thứ tự bản sync cũ).
+    // Không suy diễn lỗi thiết bị TT10 từ việc mất kết nối; retry chỉ đổi
+    // trạng thái giám sát và đánh dấu các mẫu không còn hợp lệ.
     applyStatus("error_retrying", StatusError);
     m_model->setAllStatus({});
-    markReadingsCacheErr();
+    markReadingsUnavailable();
 
     // Calculate backoff: 5s, 10s, 20s, 40s, 60s max
     const int delayMs = computeRetryDelayMs(m_retryCount);
@@ -893,7 +893,7 @@ void MonitorController::cacheReading(const QVariantMap &payload) {
     };
 }
 
-void MonitorController::markReadingsCacheErr() {
+void MonitorController::markReadingsUnavailable() {
     QMutexLocker lock(&m_readingsMutex);
     for (auto &v : m_readingsCache) {
         v["status"] = QString();

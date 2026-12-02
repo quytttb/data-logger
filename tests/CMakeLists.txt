@@ -13,6 +13,7 @@ target_include_directories(tt10_test PRIVATE
 target_link_libraries(tt10_test PRIVATE
     Qt6::Core
     Qt6::Sql
+    Qt6::Test
     utils
     datalogger_core
 )
@@ -231,6 +232,17 @@ target_link_libraries(port_guard_test PRIVATE
     utils
 )
 add_test(NAME port_guard_test COMMAND port_guard_test)
+
+# QTest: await async Modbus reply — timeout cũ không hoàn tất nhầm request mới.
+add_executable(modbus_reply_awaiter_test modbus_reply_awaiter_test.cpp)
+target_include_directories(modbus_reply_awaiter_test PRIVATE ${CMAKE_SOURCE_DIR}/src)
+target_link_libraries(modbus_reply_awaiter_test PRIVATE
+    Qt6::Core
+    Qt6::SerialBus
+    Qt6::Test
+    network
+)
+add_test(NAME modbus_reply_awaiter_test COMMAND modbus_reply_awaiter_test)
 
 
 # QTest: KDF PBKDF2-HMAC-SHA256 (Slice 0 RBAC) — vector chuẩn + định dạng lưu.

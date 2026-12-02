@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Review luồng đọc: GET cấu hình không ghi bù dữ liệu legacy và trả lỗi thay
+  vì snapshot rỗng khi truy vấn thất bại. Không đổi contract REST/Modbus.
+- Bỏ phản hồi RTU hết hạn khỏi lượt chờ; dừng quét Tester không kẹt trạng thái
+  `Stopping`. Khi dừng giám sát, Monitor và `/readings` không còn coi mẫu cũ
+  là hợp lệ. Kiểm tra TT10 bằng Qt Test để các assertion chạy cả ở Release.
 - Central Logger chuyển sang chỉ đọc: `GET /api/v1/config` là luồng Add/Reload,
   live qua Modbus; edge giữ nguyên `POST /config`, token, phân quyền và schema cho
   client khác. `GET /config` bổ sung (additive) `analog_ids` / `parent_id` /
@@ -40,8 +45,8 @@
 - Sửa transaction xóa cảm biến/cascade, không để revision lùi hoặc báo thành
   công khi cập nhật revision/token/audit thất bại; bổ sung test CTest cho RBAC,
   audit, rollback, hồi quy và REST config.
-- Chưa chạy build/test trên Raspberry Pi; cần kiểm thử kiosk, ngắt điện, TT10,
-  FTP và kết nối Central trước khi triển khai vận hành.
+- Đã build/test offscreen trên Raspberry Pi; vẫn cần kiểm thử kiosk, ngắt điện,
+  TT10, FTP và kết nối Central trước khi triển khai vận hành.
 
 ### Trending lịch sử + downsampling
 - Thêm `Downsampler` min-max bucket (`src/utils`, k=400 → ~800 điểm):

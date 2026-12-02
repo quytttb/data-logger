@@ -180,6 +180,8 @@ data-logger (edge) là **Source of Truth** cho cấu hình và ngưỡng cảnh 
 `GET /api/v1/config` đọc `revision` và danh sách `sensors[]` trong cùng một snapshot
 transaction, bật `thresholds_writable: true`, và xuất `min_threshold` / `max_threshold`
 (`null` khi chưa đặt) cho từng cảm biến `ANALOG`.
+GET không tạo hoặc ghi bù cấu hình. Nếu không đọc được snapshot thì trả `500`,
+không thay bằng catalog hay danh sách liên kết rỗng.
 
 `POST /api/v1/config` hỗ trợ envelope v1 (`api_version: 1`, `request_id`,
 `expected_revision`, `config`) để cập nhật app-config và/hoặc patch ngưỡng
@@ -200,7 +202,9 @@ tiếp tại kiosk; edge tiếp tục là Source of Truth.
 Với cảm biến `DI` active, `sensors[]` bổ sung (additive) `analog_ids` (mảng ID
 analog active đang gắn, theo thứ tự link), `parent_id` (analog đầu tiên) và
 `di_type` (mã TT10 lấy từ link của `parent_id`; vắng khi chưa có link/mã). Central
-cũ bỏ qua các khóa này; Central mới dùng để ghép nhãn attach-DI và mã TT10.
+cũ bỏ qua các khóa này. Contract v1 chỉ có một `di_type` cho mỗi DI: nếu các
+liên kết của cùng một DI dùng mã khác nhau, nhãn attach-DI ở Central không phân
+biệt được từng liên kết. Trạng thái TT10 của ANALOG vẫn đọc từ FC03 map v2 (`+4`).
 
 ```json
 {
@@ -260,7 +264,7 @@ Khóa join với dữ liệu Modbus của edge:
 
 | Module | Mô tả |
 |---|---|
-| **Modbus Tester** | Kiểm tra cổng serial, quét slave ID, đọc/ghi thủ công |
+| **Modbus Tester** | Kiểm tra cổng serial, quét dải địa chỉ của một slave, đọc/ghi thủ công |
 | **Modbus TCP Server** | Xuất dữ liệu realtime cho SCADA / Central App qua LAN |
 | **Monitor** | Polling tự động, hiển thị giá trị realtime, trending chart (Qt Graphs) |
 | **Lịch sử** | Tra cứu dữ liệu quá khứ theo dải thời gian |

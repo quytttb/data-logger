@@ -20,6 +20,10 @@ if(CMAKE_BUILD_TYPE STREQUAL "Release")
     target_link_options(app PRIVATE -s)
 endif()
 
+set_source_files_properties(../../resources/app-icon.png PROPERTIES
+    QT_RESOURCE_ALIAS "resources/app-icon.png"
+)
+
 qt_add_qml_module(app
     URI DataLogger.App
     VERSION ${DATALOGGER_QML_MODULE_VERSION}

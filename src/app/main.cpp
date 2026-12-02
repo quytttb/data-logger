@@ -3,7 +3,6 @@
 #include <QQmlApplicationEngine>
 #include <QQmlContext>
 #include <QIcon>
-#include <QFileInfo>
 #include <QFontDatabase>
 #include <QSemaphore>
 #include <QTimer>
@@ -73,6 +72,7 @@ int main(int argc, char *argv[]) {
 
     QGuiApplication app(argc, argv);
     app.setApplicationName("DataLogger");
+    app.setWindowIcon(QIcon(QStringLiteral(":/qt/qml/DataLogger/App/resources/app-icon.png")));
 
     const QString iconFontPath =
         QStringLiteral(":/qt/qml/LoggerKit/Components/resources/fonts/MaterialSymbols/"
@@ -157,13 +157,6 @@ int main(int argc, char *argv[]) {
             return -1;
         return app.exec();
     }
-
-    // WIP đã bỏ AppPaths::appIconPath; giữ hành vi cũ bằng resource cạnh binary.
-    QString iconPath = QCoreApplication::applicationDirPath() + QStringLiteral("/resources/app-icon.png");
-    if (!QFileInfo::exists(iconPath))
-        iconPath = QCoreApplication::applicationDirPath() + QStringLiteral("/resources/app-icon.svg");
-    if (QFileInfo::exists(iconPath))
-        app.setWindowIcon(QIcon(iconPath));
 
     auto *modbusTcp   = new ModbusTcpServerService(&app);
     auto *restApi     = new RestApiService(&app);
@@ -307,9 +300,9 @@ int main(int argc, char *argv[]) {
     // in-flight response/connection.
     QObject::connect(restApi, &RestApiService::configApplied, &app, [&](int /*revision*/) {
         settingsCtrl->loadConfig();
-        sensorList->refresh();
         reportCtrl->applyServerConfig();
-        monitorCtrl->refreshSensors();
+        // modelReset đã cập nhật History và khởi động lại Monitor khi cần.
+        sensorList->refresh();
     }, Qt::QueuedConnection);
 
     QObject::connect(&app, &QGuiApplication::aboutToQuit, [&]() {

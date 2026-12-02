@@ -40,16 +40,28 @@ AnalogDigitalLink SensorDao::rowToLink(const QSqlRecord &r) {
     return l;
 }
 
-QList<Sensor> SensorDao::loadAll(bool activeOnly) {
+QList<Sensor> SensorDao::loadAll(bool activeOnly, bool *ok) {
+    if (ok)
+        *ok = false;
+
     QSqlQuery q(m_db);
-    if (activeOnly)
-        q.exec("SELECT * FROM sensor WHERE active=1 ORDER BY id");
-    else
-        q.exec("SELECT * FROM sensor ORDER BY id");
+    const bool executed = activeOnly
+        ? q.exec("SELECT * FROM sensor WHERE active=1 ORDER BY id")
+        : q.exec("SELECT * FROM sensor ORDER BY id");
+    if (!executed) {
+        qWarning() << "SensorDao::loadAll error:" << q.lastError().text();
+        return {};
+    }
 
     QList<Sensor> result;
     while (q.next())
         result.append(rowToSensor(q.record()));
+    if (q.lastError().isValid()) {
+        qWarning() << "SensorDao::loadAll fetch error:" << q.lastError().text();
+        return {};
+    }
+    if (ok)
+        *ok = true;
     return result;
 }
 
@@ -129,12 +141,24 @@ bool SensorDao::remove(int id) {
     return q.exec() && q.numRowsAffected() == 1;
 }
 
-QList<AnalogDigitalLink> SensorDao::loadAllLinks() {
+QList<AnalogDigitalLink> SensorDao::loadAllLinks(bool *ok) {
+    if (ok)
+        *ok = false;
+
     QSqlQuery q(m_db);
-    q.exec("SELECT * FROM analog_digital_link ORDER BY id");
+    if (!q.exec("SELECT * FROM analog_digital_link ORDER BY id")) {
+        qWarning() << "SensorDao::loadAllLinks error:" << q.lastError().text();
+        return {};
+    }
     QList<AnalogDigitalLink> result;
     while (q.next())
         result.append(rowToLink(q.record()));
+    if (q.lastError().isValid()) {
+        qWarning() << "SensorDao::loadAllLinks fetch error:" << q.lastError().text();
+        return {};
+    }
+    if (ok)
+        *ok = true;
     return result;
 }
 

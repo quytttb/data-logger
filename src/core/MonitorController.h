@@ -125,7 +125,6 @@ public:
     // a redundant DB read (called from main.cpp after each model reset).
     void refreshSensorsFromList(const QList<QVariantMap> &maps);
     void registerHeartbeat(const QString &workerName);
-    void writeDo(int sensorId, bool value);
 
 public slots:
     void setTrendingSelectedIds(const QVariantList &ids);
@@ -185,7 +184,7 @@ private:
                        const QList<QVariantMap> &links);
     void syncLinkedDigitalCards(const QVariantMap &payload);
     void cacheReading(const QVariantMap &payload);
-    void markReadingsCacheErr();
+    void markReadingsUnavailable();
     void clearReadingsCache();
 
     MonitorModel            *m_model;

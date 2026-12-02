@@ -50,23 +50,10 @@ public slots:
     Q_INVOKABLE void disconnectSerial();
     Q_INVOKABLE void refresh_ports();
 
-    Q_INVOKABLE void readRegister(int slaveId, int address,
-                                   const QString &registerType,
-                                   const QString &dataType,
-                                   const QString &dataFormat);
-
-    Q_INVOKABLE void writeRegister(int slaveId, int address,
-                                    const QString &registerType,
-                                    const QString &dataType,
-                                    const QString &dataFormat,
-                                    double value);
-
     Q_INVOKABLE void write_single(const QString &registerType, int address,
                                   const QString &valueStr, int slaveId,
                                   const QString &dataType);
 
-    Q_INVOKABLE void writeCoil(int slaveId, int address, bool value);
-    Q_INVOKABLE void scanSlaves(int startId, int endId);
     Q_INVOKABLE void scanSlaves(int startAddr, int endAddr, int registersPerRead,
                                 const QString &registerType, const QString &dataType,
                                 int slaveId, const QString &dataFormat);
@@ -80,16 +67,13 @@ signals:
     void statusChanged();
     void availablePortsChanged();
     void messageSent(QString title, QString body);
-    void readResult(QVariantMap result);
     void writeResult(QVariantMap result);
-    void scanResult(QVariantMap result);
     void scanResultReceived(int address, const QString &value);
     void scanProgress(int current, int total);
 
 private slots:
-    void onConnectionResult(bool connected, const QString &statusText);    void onReadCompleted(const QVariantMap &result);
+    void onConnectionResult(bool connected, const QString &statusText);
     void onWriteCompleted(const QVariantMap &result);
-    void onScanResultEmitted(const QVariantMap &result);
     void onScanResultByAddress(int address, const QString &value);
     void onScanProgressUpdated(int current, int total);
     void onScanFinished();

@@ -12,6 +12,10 @@ public:
     // Returns the single config row, or a default-constructed AppConfig if none exists.
     AppConfig load();
 
+    // Đọc row hiện hữu mà không insert mặc định hay backfill DB. Trả false khi
+    // không có row hoặc truy vấn/fetch lỗi; giá trị legacy chỉ được hydrate trong memory.
+    bool loadExistingReadOnly(AppConfig *out);
+
     // Upserts the single config row. Returns true on success.
     bool save(const AppConfig &cfg);
 
@@ -24,5 +28,6 @@ public:
 
 private:
     QSqlDatabase m_db;
+    bool readExisting(AppConfig *out);
     AppConfig rowToConfig(const class QSqlRecord &rec);
 };

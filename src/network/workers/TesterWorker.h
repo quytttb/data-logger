@@ -4,6 +4,7 @@
 #include <QVariantMap>
 #include <QModbusRtuSerialClient>
 #include <QModbusDataUnit>
+#include <QtGlobal>
 #include <optional>
 #include "network/modbus/ModbusRtuHelper.h"
 #include "utils/modbus/ModbusPortGuard.h"
@@ -47,6 +48,7 @@ private:
     bool checkBusy(const char *op);
     void finishScan();
     void scanAddrStep();
+    void queueScanAddrStep(quint64 generation);
 
     QModbusRtuSerialClient *m_client  = nullptr;
     bool                    m_connected = false;
@@ -60,4 +62,5 @@ private:
     int  m_scanAddrCur = 0, m_scanAddrEnd = 0, m_scanStep = 1, m_scanSlave = 1;
     QModbusDataUnit::RegisterType m_scanRegEnum = QModbusDataUnit::HoldingRegisters;
     QString m_scanDataType, m_scanDataFormat;
+    quint64 m_scanGeneration = 0;
 };

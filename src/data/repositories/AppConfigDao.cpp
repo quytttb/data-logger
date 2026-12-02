@@ -70,11 +70,51 @@ AppConfig AppConfigDao::rowToConfig(const QSqlRecord &r) {
     return c;
 }
 
-AppConfig AppConfigDao::load() {
+bool AppConfigDao::readExisting(AppConfig *out)
+{
+    if (!out)
+        return false;
+
     QSqlQuery q(m_db);
-    q.exec("SELECT * FROM app_config LIMIT 1");
-    if (q.next()) {
-        AppConfig cfg = rowToConfig(q.record());
+    if (!q.exec("SELECT * FROM app_config LIMIT 1")) {
+        qWarning() << "AppConfigDao::readExisting error:" << q.lastError().text();
+        return false;
+    }
+    if (!q.next()) {
+        if (q.lastError().isValid())
+            qWarning() << "AppConfigDao::readExisting fetch error:" << q.lastError().text();
+        return false;
+    }
+    *out = rowToConfig(q.record());
+    if (q.lastError().isValid()) {
+        qWarning() << "AppConfigDao::readExisting fetch error:" << q.lastError().text();
+        return false;
+    }
+    return true;
+}
+
+bool AppConfigDao::loadExistingReadOnly(AppConfig *out)
+{
+    if (!out)
+        return false;
+
+    AppConfig cfg;
+    if (!readExisting(&cfg))
+        return false;
+
+    // Bảo toàn giá trị runtime trước đây cho DB legacy nhưng tuyệt đối không
+    // backfill trong đường GET chỉ đọc.
+    if (cfg.timezone.trimmed().isEmpty())
+        cfg.timezone = AppDefaults::systemTimezone();
+    if (cfg.stationCode.trimmed().isEmpty())
+        cfg.stationCode = DeviceId::stationCode();
+    *out = cfg;
+    return true;
+}
+
+AppConfig AppConfigDao::load() {
+    AppConfig cfg;
+    if (readExisting(&cfg)) {
         // Các DB cũ có thể chứa giá trị rỗng do schema legacy. Khi đó dùng
         // timezone hiện tại của host thay vì rơi về một offset cố định.
         if (cfg.timezone.trimmed().isEmpty()) {
@@ -97,9 +137,9 @@ AppConfig AppConfigDao::load() {
     def.stationCode = DeviceId::stationCode();
     def.timezone = AppDefaults::systemTimezone();
     save(def);
-    q.exec("SELECT * FROM app_config LIMIT 1");
-    if (q.next())
-        return rowToConfig(q.record());
+    AppConfig inserted;
+    if (readExisting(&inserted))
+        return inserted;
     return def;
 }
 

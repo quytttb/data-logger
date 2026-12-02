@@ -8,13 +8,15 @@ class SensorDao {
 public:
     explicit SensorDao(QSqlDatabase db);
 
-    QList<Sensor> loadAll(bool activeOnly = false);
+    // `ok` cho phép caller cần snapshot nghiêm ngặt phân biệt catalog rỗng hợp lệ
+    // với lỗi exec/fetch; để nullptr nhằm giữ nguyên API cho các call-site hiện có.
+    QList<Sensor> loadAll(bool activeOnly = false, bool *ok = nullptr);
     Sensor loadById(int id);
     bool save(Sensor &sensor);   // sets sensor.id on insert
     // Caller bọc transaction để xóa các bản ghi phụ thuộc và audit nguyên tử.
     bool remove(int id);
 
-    QList<AnalogDigitalLink> loadAllLinks();
+    QList<AnalogDigitalLink> loadAllLinks(bool *ok = nullptr);
     bool saveLink(AnalogDigitalLink &link);
     bool removeLink(int id);
     QList<AnalogDigitalLink> linksForAnalog(int analogSensorId);

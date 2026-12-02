@@ -207,16 +207,26 @@ bool buildConfigSnapshot(QSqlDatabase &db, QJsonObject *out)
         return false;
 
     AppConfigDao dao(db);
-    const AppConfig cfg = dao.load();
-    if (cfg.id <= 0) {
+    AppConfig cfg;
+    if (!dao.loadExistingReadOnly(&cfg) || cfg.id <= 0) {
         db.rollback();
         return false;
     }
 
     SensorDao sensorDao(db);
-    const QList<Sensor> sensors = sensorDao.loadAll();
+    bool sensorsOk = false;
+    const QList<Sensor> sensors = sensorDao.loadAll(/*activeOnly=*/false, &sensorsOk);
+    if (!sensorsOk) {
+        db.rollback();
+        return false;
+    }
     // Cùng transaction với loadAll() để snapshot cấu hình và liên kết DI nhất quán.
-    const QList<AnalogDigitalLink> links = sensorDao.loadAllLinks();
+    bool linksOk = false;
+    const QList<AnalogDigitalLink> links = sensorDao.loadAllLinks(&linksOk);
+    if (!linksOk) {
+        db.rollback();
+        return false;
+    }
     if (!db.commit()) {
         db.rollback();
         return false;

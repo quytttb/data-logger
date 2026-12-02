@@ -57,7 +57,8 @@ TesterController::~TesterController() {
     // timeout; treo thì abandon (finished→deleteLater dọn sau). Runtime
     // dùng đường async (connect timeout / doDisconnect slot), không block.
     if (m_worker)
-        QMetaObject::invokeMethod(m_worker, "doDisconnect", Qt::QueuedConnection);
+        QMetaObject::invokeMethod(m_worker, &TesterWorker::doDisconnect,
+                                  Qt::QueuedConnection);
     if (m_workerThread) {
         m_workerThread->quit();
         if (!m_workerThread->wait(kThreadJoinMs))
@@ -135,10 +136,11 @@ void TesterController::connectSerial(const QString &port, int baudrate,
         return;
     }
     setConnecting(true);
-    QMetaObject::invokeMethod(m_worker, "doConnect", Qt::QueuedConnection,
-                              Q_ARG(QString, port), Q_ARG(int, baudrate),
-                              Q_ARG(int, bytesize), Q_ARG(QString, parity),
-                              Q_ARG(int, stopbits));
+    QMetaObject::invokeMethod(m_worker, [worker = m_worker, port, baudrate,
+                                        bytesize, parity, stopbits] {
+        if (worker)
+            worker->doConnect(port, baudrate, bytesize, parity, stopbits);
+    }, Qt::QueuedConnection);
 }
 
 void TesterController::connectWithMonitorPause(MonitorController *monitor,
@@ -238,38 +240,8 @@ void TesterController::disconnectSerial() {
         resumeMonitorIfNeeded();
         return;
     }
-    QMetaObject::invokeMethod(m_worker, "doDisconnect", Qt::QueuedConnection);
-}
-
-void TesterController::readRegister(int slaveId, int address,
-                                     const QString &registerType,
-                                     const QString &dataType,
-                                     const QString &dataFormat) {
-    if (!AuthService::authorize(Permission::RunTester)) {
-        emit messageSent(QStringLiteral("Permission denied"),
-                         QStringLiteral("You do not have permission to use the Modbus tester."));
-        return;
-    }
-    QMetaObject::invokeMethod(m_worker, "doReadRegister", Qt::QueuedConnection,
-                              Q_ARG(int, slaveId), Q_ARG(int, address),
-                              Q_ARG(QString, registerType), Q_ARG(QString, dataType),
-                              Q_ARG(QString, dataFormat));
-}
-
-void TesterController::writeRegister(int slaveId, int address,
-                                      const QString &registerType,
-                                      const QString &dataType,
-                                      const QString &dataFormat,
-                                      double value) {
-    if (!AuthService::authorize(Permission::RunTester)) {
-        emit messageSent(QStringLiteral("Permission denied"),
-                         QStringLiteral("You do not have permission to write Modbus registers."));
-        return;
-    }
-    QMetaObject::invokeMethod(m_worker, "doWriteRegister", Qt::QueuedConnection,
-                              Q_ARG(int, slaveId), Q_ARG(int, address),
-                              Q_ARG(QString, registerType), Q_ARG(QString, dataType),
-                              Q_ARG(QString, dataFormat), Q_ARG(double, value));
+    QMetaObject::invokeMethod(m_worker, &TesterWorker::doDisconnect,
+                              Qt::QueuedConnection);
 }
 
 void TesterController::write_single(const QString &registerType, int address,
@@ -280,36 +252,11 @@ void TesterController::write_single(const QString &registerType, int address,
                          QStringLiteral("You do not have permission to write Modbus registers."));
         return;
     }
-    QMetaObject::invokeMethod(m_worker, "doWriteSingle", Qt::QueuedConnection,
-                              Q_ARG(QString, registerType), Q_ARG(int, address),
-                              Q_ARG(QString, valueStr), Q_ARG(int, slaveId),
-                              Q_ARG(QString, dataType));
-}
-
-void TesterController::writeCoil(int slaveId, int address, bool value) {
-    if (!AuthService::authorize(Permission::RunTester)) {
-        emit messageSent(QStringLiteral("Permission denied"),
-                         QStringLiteral("You do not have permission to write Modbus coils."));
-        return;
-    }
-    QMetaObject::invokeMethod(m_worker, "doWriteCoil", Qt::QueuedConnection,
-                              Q_ARG(int, slaveId), Q_ARG(int, address),
-                              Q_ARG(bool, value));
-}
-
-void TesterController::scanSlaves(int startId, int endId) {
-    if (!AuthService::authorize(Permission::RunTester)) {
-        emit messageSent(QStringLiteral("Permission denied"),
-                         QStringLiteral("You do not have permission to scan Modbus slaves."));
-        return;
-    }
-    if (!m_connected) {
-        emit messageSent(QStringLiteral("Error"), QStringLiteral("Not connected."));
-        return;
-    }
-    setScanning(true);
-    QMetaObject::invokeMethod(m_worker, "doScanSlavesById", Qt::QueuedConnection,
-                              Q_ARG(int, startId), Q_ARG(int, endId));
+    QMetaObject::invokeMethod(m_worker,
+        [worker = m_worker, registerType, address, valueStr, slaveId, dataType] {
+            if (worker)
+                worker->doWriteSingle(registerType, address, valueStr, slaveId, dataType);
+        }, Qt::QueuedConnection);
 }
 
 void TesterController::scanSlaves(int startAddr, int endAddr, int registersPerRead,
@@ -318,6 +265,11 @@ void TesterController::scanSlaves(int startAddr, int endAddr, int registersPerRe
     if (!AuthService::authorize(Permission::RunTester)) {
         emit messageSent(QStringLiteral("Permission denied"),
                          QStringLiteral("You do not have permission to scan Modbus slaves."));
+        return;
+    }
+    if (m_scanning) {
+        emit messageSent(QStringLiteral("Busy"),
+                         QStringLiteral("Scan ignored: another scan is running."));
         return;
     }
     if (!m_connected) {
@@ -330,17 +282,21 @@ void TesterController::scanSlaves(int startAddr, int endAddr, int registersPerRe
         return;
     }
     setScanning(true);
-    QMetaObject::invokeMethod(m_worker, "doScanSlavesByAddr", Qt::QueuedConnection,
-                              Q_ARG(int, startAddr), Q_ARG(int, endAddr),
-                              Q_ARG(int, registersPerRead),
-                              Q_ARG(QString, registerType), Q_ARG(QString, dataType),
-                              Q_ARG(int, slaveId), Q_ARG(QString, dataFormat));
+    QMetaObject::invokeMethod(m_worker,
+        [worker = m_worker, startAddr, endAddr, registersPerRead, registerType,
+         dataType, slaveId, dataFormat] {
+            if (worker) {
+                worker->doScanSlavesByAddr(startAddr, endAddr, registersPerRead,
+                                           registerType, dataType, slaveId, dataFormat);
+            }
+        }, Qt::QueuedConnection);
 }
 
 void TesterController::stopScan() {
     if (!m_scanning) return;
     setStopping(true);
-    QMetaObject::invokeMethod(m_worker, "doStopScan", Qt::QueuedConnection);
+    QMetaObject::invokeMethod(m_worker, &TesterWorker::doStopScan,
+                              Qt::QueuedConnection);
 }
 
 // ── Worker result slots ────────────────────────────────────────────────────
@@ -357,16 +313,8 @@ void TesterController::onConnectionResult(bool connected, const QString &statusT
         resumeMonitorIfNeeded();
 }
 
-void TesterController::onReadCompleted(const QVariantMap &result) {
-    emit readResult(result);
-}
-
 void TesterController::onWriteCompleted(const QVariantMap &result) {
     emit writeResult(result);
-}
-
-void TesterController::onScanResultEmitted(const QVariantMap &result) {
-    emit scanResult(result);
 }
 
 void TesterController::onScanResultByAddress(int address, const QString &value) {

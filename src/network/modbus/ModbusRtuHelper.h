@@ -3,6 +3,7 @@
 #include <QModbusReply>
 #include <QModbusRtuSerialClient>
 #include <QObject>
+#include <QPointer>
 #include <QString>
 #include <QTimer>
 #include <functional>
@@ -30,7 +31,8 @@ public:
 
     explicit ModbusReplyAwaiter(QObject *parent = nullptr);
 
-    bool isBusy() const { return m_reply != nullptr; }
+    // Reply có thể bị hủy bởi client; vẫn giữ chỗ tới khi timeout/abort.
+    bool isBusy() const { return m_timer && m_timer->isActive(); }
     void sendAndAwait(QModbusReply *reply, int timeoutMs, ReplyCont cont);
     void abort();
 
@@ -39,7 +41,9 @@ private slots:
     void onTimeout();
 
 private:
+    void complete(QModbusReply *reply, bool timedOut);
+
     QTimer       *m_timer = nullptr;
-    QModbusReply *m_reply = nullptr;
+    QPointer<QModbusReply> m_reply;
     ReplyCont     m_cont;
 };

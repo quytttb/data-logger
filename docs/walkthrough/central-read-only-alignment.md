@@ -181,7 +181,7 @@ nguyên để không mở rộng phạm vi, ghi nhận ở đây để xử lý 
   DO không có field DI, không lộ token/FTP secret.
 - `tests/rest_config_test.cpp:753` `readOnlyClientDoesNotMutateDevice`: GET hai
   lần → revision và `audit_log` không đổi, không phát `configApplied`.
-- 10 slot cũ giữ nguyên kỳ vọng POST/flat/envelope/409/422/rollback.
+- 8 slot cũ giữ nguyên kỳ vọng POST/flat/envelope/409/422/rollback.
 
 ### 6.4 Tài liệu và PDF
 
@@ -216,7 +216,7 @@ BUILD_RC=0
 [100%] Linking CXX executable ../../bin/DataLogger
 ```
 
-- `rest_config_test`: **12 passed, 0 failed** (10 slot cũ + 2 slot mới + init/cleanup).
+- `rest_config_test`: **12 passed, 0 failed** (8 slot cũ + 2 slot mới + init/cleanup).
 - Nhóm test liên quan (11 mục): **11/11 PASS**.
 - Full CTest: **29/29 PASS**, tổng 287.85 s (auth_service 134.7 s, audit 97.8 s,
   calibration 22.7 s, rest_config 8.3 s).
@@ -241,3 +241,34 @@ Các lỗi build WIP phát sinh thêm trong quá trình build (đã vá, xem §6
 - Bản sao chẩn đoán trên laptop: `/tmp/opencode/dl-probe`, `/tmp/opencode/dlc`,
   `/tmp/opencode/dl-head` (baseline HEAD, `rest_config_test` 5/5).
 - Không đọc/in token, không kết nối thiết bị thật trong đợt này.
+
+## 10. Hậu kiểm hai commit đã đẩy (`25fa27e..00bf751`, 2026-12-02)
+
+- `RestConfigUpdater::buildConfigSnapshot` chuyển sang đọc `app_config` không
+  ghi bù. `SensorDao` báo lỗi đọc catalog/link cho snapshot để trả HTTP 500,
+  không báo thành công với một catalog giả rỗng. Test REST cover legacy,
+  cấu hình chưa khởi tạo, lỗi SQL và phục hồi.
+- `ModbusReplyAwaiter::complete` ngắt `finished` cũ trước khi gọi callback
+  và nhận cả reply đã hoàn tất. `TesterWorker::doStopScan` báo hoàn tất đúng
+  một lần và bỏ bước quét đã hủy. Test dùng reply giả lập và PTY, không dùng
+  cổng RS-485 thật. Các lời gọi Tester tới API worker đã xóa cũng được gỡ.
+- `MonitorController` đánh dấu `/readings` không hợp lệ khi dừng polling
+  (cả runtime và shutdown). `MonitorModel` hiển thị `—` và bỏ badge cũ. Đổi
+  `tt10_test` sang Qt Test để kiểm tra thực sự chạy ở Release.
+- Kiểm chứng trên Pi 4 `aarch64`, Qt 6.11.1 + g++ 14.2, bản Release:
+  full build `BUILD_RC=0`; CTest offscreen **30/30 mục thành công, 0 lỗi**
+  (143,27 s). Các ca REST mới, timeout/stop scan qua PTY, dừng Monitor
+  runtime/shutdown và ba ca TT10 đều thực sự chạy và pass.
+  `integration_modbus_test` được CTest tính pass nhưng Qt Test báo
+  `QSKIP` do thiếu `modbus_rtu_simulator.py`; chưa nghiệm thu thiết bị thật.
+  Không chạy `DataLogger`, không cài đặt hay deploy.
+- Lượt đầu chỉ lỗi ở fixture `monitor_retry_test`: connection SQLite theo
+  thread còn trỏ vào DB tạm của ca trước. Đã dọn cả các tên connection giữa
+  các ca (`tests/monitor_retry_test.cpp:58`), biên dịch lại và chạy full suite.
+  Log build: `/home/pi/dl-review-20261202.ibe5o0/build.log`;
+  log suite cuối: `/home/pi/dl-review-verified-20261202.uNwu48/ctest.log`.
+- Chưa thay chính sách chất lượng theo từng cảm biến hoặc quy tắc TT10 khi
+  thiếu mẫu; xem [TODO chất lượng dữ liệu](../plan/data-quality-todo.md).
+  V1 vẫn chỉ có một `di_type` cho mỗi DI; nếu từng link có mã khác nhau,
+  Central có thể ghép nhãn attach-DI sai. Mã TT10 live của ANALOG vẫn đọc
+  từ thanh ghi riêng Modbus map v2. Không đổi wire contract.

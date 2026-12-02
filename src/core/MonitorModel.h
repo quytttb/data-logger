@@ -45,12 +45,14 @@ signals:
     void countChanged();
 
 private:
+    static inline const QString kNoValue = QStringLiteral("—");
+
     struct Item {
         int     sensorId = 0;
         int     decimals = 4;
         QString name, unit, sensorType;
         QString sensorSymbol;
-        QString value = "---", rawValue = "---";
+        QString value = kNoValue, rawValue = kNoValue;
         QString status, lastUpdate;
         bool    isAlarm = false;
         QString alarmType;

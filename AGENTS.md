@@ -72,10 +72,10 @@ Target Qt: Core, Gui, Qml, Quick, QuickControls2, Sql, SerialBus, **HttpServer**
 cmake --build build-release --target tt10_test && (cd build-release && ctest --output-on-failure)
 ```
 
-- Test hiện có **29** mục CTest (WIP đã bỏ `locale_options_test`; xem
-  [`tests/CMakeLists.txt`](tests/CMakeLists.txt)); liên quan
+- Test hiện có **30** mục CTest (xem [`tests/CMakeLists.txt`](tests/CMakeLists.txt)); liên quan
   trực tiếp tới chất lượng dữ liệu: `modbus_tcp_status_test`, `monitor_retry_test`,
-  `codec_formula_test`, `integration_modbus_test` (tự skip khi thiếu simulator).
+  `modbus_reply_awaiter_test`, `codec_formula_test`,
+  `integration_modbus_test` (tự skip khi thiếu simulator).
 - Viết test mới dùng **Qt Test + CTest** (`tests/CMakeLists.txt` mẫu), target link `utils` + `datalogger_core`.
 - Code thuần logic (codec, formula, naming, DAO, quality) **bắt buộc kèm test** khi sửa.
 - Simulator: `../modbus-simulator` hiện **chỉ RTU** (`modbus_rtu_simulator.py` + socat pty).
