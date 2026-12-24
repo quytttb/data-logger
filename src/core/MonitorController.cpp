@@ -294,7 +294,7 @@ void MonitorController::startWorkerThreads(const AppConfig &cfg,
     // quit() trực tiếp sẽ loại bỏ event stop queued chưa dispatch.
     connect(mbWorker, &ModbusWorker::workerStopped,     m_modbusThread, &QThread::quit);
     connect(mbWorker, &ModbusWorker::workerStopped,     this, &MonitorController::onModbusStopped);
-     connect(mbWorker, &ModbusWorker::dataReady,         this, &MonitorController::onDataReady);
+    connect(mbWorker, &ModbusWorker::dataReady,         this, &MonitorController::onDataReady);
     connect(mbWorker, &ModbusWorker::modbusError,       this, &MonitorController::onModbusError);
     connect(mbWorker, &ModbusWorker::sensorUnavailable, this, &MonitorController::onSensorUnavailable);
     connect(mbWorker, &ModbusWorker::connectionChanged, this, &MonitorController::onConnectionChanged);
