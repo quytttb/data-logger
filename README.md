@@ -389,7 +389,9 @@ journalctl -u datalogger -f
 - `dev-build.yml`: push `main` (source, flags, packaging, workflow) — build ARM64
   trên `ubuntu-24.04-arm`, upload artifact `data-logger-dev-deb-arm64-<sha>`
   kèm `SHA256SUMS-deb.txt` (giữ 7 ngày).
-- `build-release.yml`: tag `v*.*.*` hoặc `workflow_dispatch` (`tag`, `rebuild`):
+- `build-release.yml`: tag `v*.*.*` hoặc `workflow_dispatch` (`tag`, `rebuild`;
+  `workflow_dispatch` tự tạo tag còn thiếu tại commit được chọn nếu tag lớn hơn
+  tag mới nhất):
   1. Resolve tag → commit nguồn. Nếu `dev-build.yml` của đúng commit đó thành
      công, version khai báo trong `CMakeLists.txt` khớp tag và artifact còn hạn,
      workflow tải lại artifact, xác minh SHA-256 cùng định danh gói

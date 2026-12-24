@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing release tag (e.g. v2.8.2)"
+        description: "Release tag (vMAJOR.MINOR.PATCH); created at the selected commit if missing"
         required: true
         type: string
       rebuild:
@@ -32,23 +32,21 @@ permissions:
 jobs:
   prepare:
     runs-on: ubuntu-24.04
+    # The tag may not exist yet, so this job needs write access to create it.
+    # The Dev Build lookup below still needs actions: read.
     permissions:
-      contents: read
+      contents: write
       actions: read
     outputs:
       source_sha: ${{ steps.meta.outputs.source_sha }}
-      tag: ${{ steps.meta.outputs.tag }}
-      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.tag.outputs.tag }}
+      version: ${{ steps.tag.outputs.version }}
       reuse: ${{ steps.reuse.outputs.reuse }}
       dev_run_id: ${{ steps.reuse.outputs.dev_run_id }}
       dev_run_url: ${{ steps.reuse.outputs.dev_run_url }}
     steps:
-      - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
-      - name: Resolve tag, version and source commit
-        id: meta
+      - name: Resolve tag and version
+        id: tag
         env:
           DISPATCH_TAG: ${{ inputs.tag }}
         run: |
@@ -62,12 +60,54 @@ jobs:
             echo "::error::Invalid tag (need vMAJOR.MINOR.PATCH): ${TAG}" >&2
             exit 1
           fi
-          if ! git show-ref --verify --quiet "refs/tags/${TAG}"; then
-            echo "::error::Release tag does not exist: ${TAG}" >&2
-            exit 1
+          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
+          echo "version=${TAG#v}" >> "${GITHUB_OUTPUT}"
+
+      # A manually dispatched release may target a new version that does not have
+      # a tag yet; create it at the selected commit. Tags pushed with GITHUB_TOKEN
+      # do not trigger another workflow run.
+      - name: Ensure release tag exists
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.tag.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/${TAG}" >/dev/null 2>&1; then
+            echo "Tag ${TAG} already exists; building it."
+            exit 0
           fi
-          SOURCE_SHA="$(git rev-parse "refs/tags/${TAG}^{commit}")"
-          VERSION="${TAG#v}"
+
+          TAGS="$(gh api "repos/${GITHUB_REPOSITORY}/git/matching-refs/tags/v" \
+            --paginate --jq '.[].ref')"
+          LATEST="$(printf '%s\n' "${TAGS}" \
+            | sed 's#^refs/tags/##' \
+            | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' \
+            | sort -V | tail -n1 || true)"
+          if [[ -n "${LATEST}" ]]; then
+            HIGHEST="$(printf '%s\n%s\n' "${LATEST}" "${TAG}" | sort -V | tail -n1)"
+            if [[ "${HIGHEST}" != "${TAG}" ]]; then
+              echo "::error::Tag ${TAG} must be greater than the latest existing tag ${LATEST}." >&2
+              exit 1
+            fi
+          fi
+
+          echo "Tag ${TAG} does not exist; creating it at ${GITHUB_SHA}."
+          gh api --method POST "repos/${GITHUB_REPOSITORY}/git/refs" \
+            -f ref="refs/tags/${TAG}" \
+            -f sha="${GITHUB_SHA}" >/dev/null
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.tag.outputs.tag }}
+          fetch-depth: 0
+
+      - name: Resolve source commit and version
+        id: meta
+        env:
+          VERSION: ${{ steps.tag.outputs.version }}
+        run: |
+          set -euo pipefail
+          SOURCE_SHA="$(git rev-parse HEAD)"
           # Dev Build packages use the version declared in CMakeLists.txt.
           # Reuse is only valid when that version already matches the tag.
           DECLARED_VERSION="$(git show "${SOURCE_SHA}:CMakeLists.txt" \
@@ -78,8 +118,6 @@ jobs:
           fi
           {
             echo "source_sha=${SOURCE_SHA}"
-            echo "tag=${TAG}"
-            echo "version=${VERSION}"
             echo "version_matches=${VERSION_MATCHES}"
           } >> "${GITHUB_OUTPUT}"
 
@@ -90,7 +128,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           SHA: ${{ steps.meta.outputs.source_sha }}
-          VERSION: ${{ steps.meta.outputs.version }}
+          VERSION: ${{ steps.tag.outputs.version }}
           VERSION_MATCHES: ${{ steps.meta.outputs.version_matches }}
           FORCE_REBUILD: ${{ inputs.rebuild || 'false' }}
         run: |
