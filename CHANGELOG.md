@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- CI/CD: `dev-build.yml` xuất kèm checksum `.deb`; `build-release.yml` tái sử
+  dụng artifact Dev Build của đúng commit/tag khi version khớp và còn hạn (xác
+  minh SHA-256 + định danh gói trước khi phát hành), tự build từ tag nếu không
+  có artifact dùng được hoặc khi chọn `rebuild=true`. Cập nhật README CI/CD.
 - Nghiệm thu nhà máy: đánh dấu mất dữ liệu theo từng kênh RTU, không đổi
   NaN thành `0` hay exception DI thành OFF. Modbus map v2 giữ nguyên layout;
   Central mới đọc chất lượng riêng với mã TT10.

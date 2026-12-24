@@ -150,10 +150,21 @@ jobs:
           chmod +x packaging/linux/cpack_deb.sh
           packaging/linux/cpack_deb.sh
 
+      - name: Record .deb checksum
+        shell: bash
+        env:
+          VERSION: ${{ steps.meta.outputs.version }}
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum "data-logger-app_${VERSION}_arm64.deb" > SHA256SUMS-deb.txt
+
       - name: Upload .deb artifact
         uses: actions/upload-artifact@v7
         with:
           name: data-logger-dev-deb-arm64-${{ github.sha }}
-          path: dist/data-logger-app_${{ steps.meta.outputs.version }}_arm64.deb
+          path: |
+            dist/data-logger-app_${{ steps.meta.outputs.version }}_arm64.deb
+            dist/SHA256SUMS-deb.txt
           if-no-files-found: error
           retention-days: 7

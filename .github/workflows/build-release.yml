@@ -7,60 +7,230 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing release tag (e.g. v2.0.0)"
+        description: "Existing release tag (e.g. v2.8.2)"
         required: true
         type: string
+      rebuild:
+        description: "Ignore the Dev Build artifact and rebuild from the tag"
+        required: false
+        type: boolean
+        default: false
 
 concurrency:
-  group: build-release-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # workflow_dispatch reports the branch in github.ref; key on the requested
+  # tag so releases for different tags do not cancel each other.
+  group: build-release-${{ github.event.inputs.tag || github.ref_name }}
+  cancel-in-progress: false
 
 env:
   QT_INSTALL_DIR: /opt/qt6
 
 permissions:
   contents: read
+  actions: read
 
 jobs:
   prepare:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
     outputs:
+      source_sha: ${{ steps.meta.outputs.source_sha }}
       tag: ${{ steps.meta.outputs.tag }}
       version: ${{ steps.meta.outputs.version }}
-      ref: ${{ steps.meta.outputs.ref }}
+      reuse: ${{ steps.reuse.outputs.reuse }}
+      dev_run_id: ${{ steps.reuse.outputs.dev_run_id }}
+      dev_run_url: ${{ steps.reuse.outputs.dev_run_url }}
     steps:
-      - name: Resolve tag and version
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Resolve tag, version and source commit
         id: meta
         env:
-          EVENT_NAME: ${{ github.event_name }}
-          INPUT_TAG: ${{ github.event.inputs.tag }}
-          TAG_REF_NAME: ${{ github.ref_name }}
+          DISPATCH_TAG: ${{ inputs.tag }}
         run: |
           set -euo pipefail
-          if [[ "${EVENT_NAME}" == "workflow_dispatch" ]]; then
-            TAG="${INPUT_TAG}"
+          if [[ "${GITHUB_EVENT_NAME}" == "workflow_dispatch" ]]; then
+            TAG="${DISPATCH_TAG}"
           else
-            TAG="${TAG_REF_NAME}"
+            TAG="${GITHUB_REF_NAME}"
           fi
           if [[ ! "${TAG}" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
             echo "::error::Invalid tag (need vMAJOR.MINOR.PATCH): ${TAG}" >&2
             exit 1
           fi
+          if ! git show-ref --verify --quiet "refs/tags/${TAG}"; then
+            echo "::error::Release tag does not exist: ${TAG}" >&2
+            exit 1
+          fi
+          SOURCE_SHA="$(git rev-parse "refs/tags/${TAG}^{commit}")"
           VERSION="${TAG#v}"
-          echo "tag=${TAG}" >> "${GITHUB_OUTPUT}"
-          echo "version=${VERSION}" >> "${GITHUB_OUTPUT}"
-          echo "ref=refs/tags/${TAG}" >> "${GITHUB_OUTPUT}"
+          # Dev Build packages use the version declared in CMakeLists.txt.
+          # Reuse is only valid when that version already matches the tag.
+          DECLARED_VERSION="$(git show "${SOURCE_SHA}:CMakeLists.txt" \
+            | sed -nE 's/^project\(DataLogger VERSION ([0-9.]+).*/\1/p' | head -n1)"
+          VERSION_MATCHES=false
+          if [[ -n "${DECLARED_VERSION}" && "${DECLARED_VERSION}" == "${VERSION}" ]]; then
+            VERSION_MATCHES=true
+          fi
+          {
+            echo "source_sha=${SOURCE_SHA}"
+            echo "tag=${TAG}"
+            echo "version=${VERSION}"
+            echo "version_matches=${VERSION_MATCHES}"
+          } >> "${GITHUB_OUTPUT}"
 
+      # Reuse the Dev Build artifact only when it was built from the exact commit
+      # the release tag points to and the package version matches the tag.
+      - name: Find reusable Dev Build artifact
+        id: reuse
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ steps.meta.outputs.source_sha }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          VERSION_MATCHES: ${{ steps.meta.outputs.version_matches }}
+          FORCE_REBUILD: ${{ inputs.rebuild || 'false' }}
+        run: |
+          set -euo pipefail
+          REUSE=false
+          RUN_ID=""
+          RUN_URL=""
+
+          if [[ "${FORCE_REBUILD}" == "true" ]]; then
+            echo "Rebuild requested; ignoring Dev Build artifacts."
+          elif [[ "${VERSION_MATCHES}" != "true" ]]; then
+            echo "Tagged source does not declare version ${VERSION} in CMakeLists.txt; release will build from tag."
+          else
+            ARTIFACT="data-logger-dev-deb-arm64-${SHA}"
+            RUNS="$(gh api \
+              "repos/${GITHUB_REPOSITORY}/actions/workflows/dev-build.yml/runs?head_sha=${SHA}&status=success&per_page=20")"
+
+            while read -r ID URL; do
+              [[ -n "${ID}" ]] || continue
+              COUNT="$(gh api \
+                "repos/${GITHUB_REPOSITORY}/actions/runs/${ID}/artifacts?per_page=100" \
+                | jq --arg name "${ARTIFACT}" \
+                '[.artifacts[] | select(.name == $name and (.expired | not))] | length')"
+              if [[ "${COUNT}" -gt 0 ]]; then
+                REUSE=true
+                RUN_ID="${ID}"
+                RUN_URL="${URL}"
+                break
+              fi
+            done < <(jq -r '.workflow_runs[] | "\(.id) \(.html_url)"' <<< "${RUNS}")
+          fi
+
+          {
+            echo "reuse=${REUSE}"
+            echo "dev_run_id=${RUN_ID}"
+            echo "dev_run_url=${RUN_URL}"
+          } >> "${GITHUB_OUTPUT}"
+          if [[ "${REUSE}" == "true" ]]; then
+            echo "Reusing Dev Build run ${RUN_URL}"
+          else
+            echo "No reusable Dev Build artifact for ${SHA}; release will build from tag."
+          fi
+
+  reuse:
+    needs: prepare
+    if: needs.prepare.outputs.reuse == 'true'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      actions: read
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.prepare.outputs.source_sha }}
+
+      - name: Verify checked-out source commit
+        env:
+          EXPECTED_SHA: ${{ needs.prepare.outputs.source_sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${EXPECTED_SHA}"
+
+      - name: Download Dev Build artifact
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p release-assets
+          gh run download "${{ needs.prepare.outputs.dev_run_id }}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --name "data-logger-dev-deb-arm64-${{ needs.prepare.outputs.source_sha }}" \
+            --dir release-assets
+
+      - name: Verify Dev Build package checksum and identity
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+          EXPECTED_SHA: ${{ needs.prepare.outputs.source_sha }}
+        run: |
+          set -euo pipefail
+          cd release-assets
+          shopt -s nullglob
+          debs=( *.deb )
+          if [[ ${#debs[@]} -ne 1 ]]; then
+            echo "::error::Expected exactly one .deb in Dev Build artifact, got ${#debs[@]}" >&2
+            exit 1
+          fi
+          deb="${debs[0]}"
+          expected="data-logger-app_${VERSION}_arm64.deb"
+          if [[ "${deb}" != "${expected}" ]]; then
+            echo "::error::Dev Build package ${deb} does not match tag version/arch ${expected}; rerun with rebuild=true to rebuild from the tag" >&2
+            exit 1
+          fi
+          if [[ ! -f SHA256SUMS-deb.txt ]] || [[ "$(wc -l < SHA256SUMS-deb.txt)" -ne 1 ]]; then
+            echo "::error::Missing or malformed SHA256SUMS-deb.txt" >&2
+            exit 1
+          fi
+          expected_line="$(sha256sum "${deb}")"
+          if [[ "$(tr -d '\r' < SHA256SUMS-deb.txt)" != "${expected_line}" ]]; then
+            echo "::error::Checksum entry does not match ${deb}" >&2
+            exit 1
+          fi
+          sha256sum --check --strict SHA256SUMS-deb.txt
+          pkg="$(dpkg-deb -f "${deb}" Package)"
+          ver="$(dpkg-deb -f "${deb}" Version)"
+          arch="$(dpkg-deb -f "${deb}" Architecture)"
+          if [[ "${pkg}" != "data-logger-app" || "${ver}" != "${VERSION}" || "${arch}" != "arm64" ]]; then
+            echo "::error::Package identity mismatch: package=${pkg} version=${ver} arch=${arch}" >&2
+            exit 1
+          fi
+          echo "Verified Dev Build package for tag version ${VERSION} at commit ${EXPECTED_SHA}"
+
+      - name: Upload release artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: deb-package-arm64
+          path: |
+            release-assets/data-logger-app_${{ needs.prepare.outputs.version }}_arm64.deb
+            release-assets/SHA256SUMS-deb.txt
+          if-no-files-found: error
+          retention-days: 14
 
   build-deb-arm64:
     needs: prepare
+    if: needs.prepare.outputs.reuse != 'true'
     runs-on: ubuntu-24.04-arm
     timeout-minutes: 240
     steps:
       - uses: actions/checkout@v7
         with:
-          ref: ${{ needs.prepare.outputs.ref }}
+          ref: ${{ needs.prepare.outputs.source_sha }}
           submodules: recursive
+
+      - name: Verify checked-out source commit
+        env:
+          EXPECTED_SHA: ${{ needs.prepare.outputs.source_sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "${EXPECTED_SHA}"
 
       # Phiên bản Qt khai báo tại packaging/qt_version.txt.
       - name: Read Qt version
@@ -176,17 +346,32 @@ jobs:
           chmod +x packaging/linux/cpack_deb.sh
           packaging/linux/cpack_deb.sh
 
+      - name: Record .deb checksum
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          cd dist
+          sha256sum "data-logger-app_${VERSION}_arm64.deb" > SHA256SUMS-deb.txt
+
       - name: Upload .deb artifact
         uses: actions/upload-artifact@v7
         with:
           name: deb-package-arm64
-          path: dist/data-logger-app_${{ needs.prepare.outputs.version }}_arm64.deb
+          path: |
+            dist/data-logger-app_${{ needs.prepare.outputs.version }}_arm64.deb
+            dist/SHA256SUMS-deb.txt
           if-no-files-found: error
           retention-days: 14
 
 
   release:
-    needs: [prepare, build-deb-arm64]
+    needs: [prepare, reuse, build-deb-arm64]
+    if: |
+      !cancelled()
+      && needs.prepare.result == 'success'
+      && (needs.reuse.result == 'success' || needs.build-deb-arm64.result == 'success')
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -194,8 +379,38 @@ jobs:
       - name: Download build artifacts
         uses: actions/download-artifact@v8
         with:
+          name: deb-package-arm64
           path: release-assets
-          merge-multiple: true
+
+      - name: Verify release package checksum and identity
+        shell: bash
+        env:
+          VERSION: ${{ needs.prepare.outputs.version }}
+        run: |
+          set -euo pipefail
+          cd release-assets
+          expected="data-logger-app_${VERSION}_arm64.deb"
+          if [[ ! -f "${expected}" ]]; then
+            echo "::error::Missing expected release package ${expected}" >&2
+            exit 1
+          fi
+          if [[ ! -f SHA256SUMS-deb.txt ]] || [[ "$(wc -l < SHA256SUMS-deb.txt)" -ne 1 ]]; then
+            echo "::error::Missing or malformed SHA256SUMS-deb.txt" >&2
+            exit 1
+          fi
+          expected_line="$(sha256sum "${expected}")"
+          if [[ "$(tr -d '\r' < SHA256SUMS-deb.txt)" != "${expected_line}" ]]; then
+            echo "::error::Checksum entry does not match ${expected}" >&2
+            exit 1
+          fi
+          sha256sum --check --strict SHA256SUMS-deb.txt
+          pkg="$(dpkg-deb -f "${expected}" Package)"
+          ver="$(dpkg-deb -f "${expected}" Version)"
+          arch="$(dpkg-deb -f "${expected}" Architecture)"
+          if [[ "${pkg}" != "data-logger-app" || "${ver}" != "${VERSION}" || "${arch}" != "arm64" ]]; then
+            echo "::error::Package identity mismatch: package=${pkg} version=${ver} arch=${arch}" >&2
+            exit 1
+          fi
 
       - name: List release files
         run: find release-assets -type f -ls
@@ -219,3 +434,4 @@ jobs:
             Built from tag `${{ needs.prepare.outputs.tag }}`.
           files: |
             release-assets/**/*.deb
+            release-assets/**/SHA256SUMS-deb.txt

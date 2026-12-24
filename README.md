@@ -385,10 +385,18 @@ journalctl -u datalogger -f
 
 ## CI/CD
 
-Tag `v*.*.*` → GitHub Actions trigger `release-build.yml`:
-1. Self-hosted runner (ARM64) cài Qt 6 từ apt
-2. Build C++ bằng CMake
-3. Đóng gói `DataLogger` + `config/` + `resources/` → `datalogger-release-vX.Y.Z.tar.gz`
-4. Đính kèm vào GitHub Releases
+- `ci.yml`: push / PR `main` — build Debug + `ctest`.
+- `dev-build.yml`: push `main` (source, flags, packaging, workflow) — build ARM64
+  trên `ubuntu-24.04-arm`, upload artifact `data-logger-dev-deb-arm64-<sha>`
+  kèm `SHA256SUMS-deb.txt` (giữ 7 ngày).
+- `build-release.yml`: tag `v*.*.*` hoặc `workflow_dispatch` (`tag`, `rebuild`):
+  1. Resolve tag → commit nguồn. Nếu `dev-build.yml` của đúng commit đó thành
+     công, version khai báo trong `CMakeLists.txt` khớp tag và artifact còn hạn,
+     workflow tải lại artifact, xác minh SHA-256 cùng định danh gói
+     (`data-logger-app`, version, `arm64`) rồi phát hành mà không build lại.
+  2. Không có artifact dùng được hoặc `rebuild=true` → build `.deb` từ đúng tag,
+     ghi checksum và xác minh tương tự trước khi phát hành.
+  3. GitHub Release đính kèm `data-logger-app_*_arm64.deb` và
+     `SHA256SUMS-deb.txt`.
 
 *(Dự án được bảo trì nội bộ.)*
