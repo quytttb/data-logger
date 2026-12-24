@@ -4,10 +4,11 @@
 
 // Băm mật khẩu một chiều bằng PBKDF2-HMAC-SHA256.
 //
-// Chọn PBKDF2 thay vì Argon2id ở giai đoạn đầu vì chỉ dùng QtCore (không thêm
-// dependency native cho Pi/ARM64). Chuỗi băm có tiền tố thuật toán + tham số
-// nên có thể chuyển sang Argon2id sau này bằng cách thêm tiền tố mới và
-// rehash khi người dùng đăng nhập thành công (xem verify(..., needsRehash)).
+// Chọn PBKDF2 thay vì Argon2id ở giai đoạn đầu; phần KDF dùng OpenSSL
+// PKCS5_PBKDF2_HMAC (đã link sẵn cho Crypto) để tránh vòng lặp thuần Qt chậm
+// trên Pi 3. Chuỗi băm có tiền tố thuật toán + tham số nên có thể chuyển sang
+// Argon2id sau này bằng cách thêm tiền tố mới và rehash khi người dùng đăng
+// nhập thành công (xem verify(..., needsRehash)).
 //
 // Định dạng: pbkdf2-sha256$<iterations>$<base64(salt)>$<base64(key)>
 // - Salt riêng cho từng mật khẩu, sinh bằng CSPRNG của hệ điều hành.

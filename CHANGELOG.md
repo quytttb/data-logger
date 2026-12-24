@@ -50,6 +50,8 @@
 - Đồng bộ phiên `AuthService` QML và backend để kiểm tra quyền dùng cùng tài khoản.
 - Thêm tài khoản kiosk viewer/operator/admin, khởi tạo admin lần đầu, PBKDF2
   có salt riêng, đổi/reset mật khẩu, khóa tạm sau nhiều lần sai và tự khóa phiên.
+  PBKDF2 dùng `PKCS5_PBKDF2_HMAC` của OpenSSL thay cho vòng lặp Qt thuần để giảm
+  thời gian đăng nhập trên Pi 3, giữ nguyên 600.000 vòng và định dạng hash.
 - Thêm audit có lọc/phân trang, retention 365 ngày và ghi nguyên tử cùng thay
   đổi cấu hình/hiệu chuẩn; REST config được ghi với actor thiết bị từ xa, không
   ghi secret hay JSON nâng cao vào audit.

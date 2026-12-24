@@ -1,9 +1,11 @@
 #include "PasswordHasher.h"
 
-#include <QCryptographicHash>
-#include <QMessageAuthenticationCode>
 #include <QRandomGenerator>
 #include <QStringList>
+
+#include <openssl/evp.h>
+
+#include <climits>
 
 namespace PasswordHasher {
 
@@ -11,7 +13,6 @@ namespace {
 
 constexpr char kAlgorithm[] = "pbkdf2-sha256";
 constexpr char kSeparator = '$';
-constexpr int kHashLen = 32;  // SHA-256
 // Chặn chuỗi băm bị sửa trong DB làm treo thiết bị (DoS khi đăng nhập).
 constexpr int kMaxIterations = 10'000'000;
 
@@ -25,13 +26,6 @@ QByteArray randomSalt(int bytes)
             salt[i] = char((value >> (8 * j)) & 0xFF);
     }
     return salt;
-}
-
-QByteArray hmacSha256(const QByteArray &key, const QByteArray &data)
-{
-    QMessageAuthenticationCode mac(QCryptographicHash::Sha256, key);
-    mac.addData(data);
-    return mac.result();
 }
 
 bool constantTimeEquals(const QByteArray &a, const QByteArray &b)
@@ -57,30 +51,19 @@ QByteArray deriveKey(const QByteArray &password, const QByteArray &salt,
 {
     if (password.isEmpty() || salt.isEmpty() || iterations < 1 || keyBytes < 1)
         return {};
+    if (password.size() > INT_MAX || salt.size() > INT_MAX)
+        return {};
 
-    const int blockCount = (keyBytes + kHashLen - 1) / kHashLen;
-    QByteArray derived;
-    derived.reserve(blockCount * kHashLen);
-
-    for (int block = 1; block <= blockCount; ++block) {
-        QByteArray index(4, '\0');
-        index[0] = char((block >> 24) & 0xFF);
-        index[1] = char((block >> 16) & 0xFF);
-        index[2] = char((block >> 8) & 0xFF);
-        index[3] = char(block & 0xFF);
-
-        QByteArray u = hmacSha256(password, salt + index);
-        QByteArray t = u;
-        for (int i = 1; i < iterations; ++i) {
-            u = hmacSha256(password, u);
-            for (int k = 0; k < kHashLen; ++k)
-                t[k] = char(static_cast<unsigned char>(t.at(k))
-                            ^ static_cast<unsigned char>(u.at(k)));
-        }
-        derived.append(t);
-    }
-
-    derived.truncate(keyBytes);
+    // Dùng PBKDF2 tối ưu của OpenSSL (đã link sẵn cho Crypto). Vòng lặp thuần
+    // Qt trước đây tạo mới HMAC mỗi vòng, mất vài giây trên Pi 3 (CPU không có
+    // extension SHA-256) trong khi OpenSSL chỉ ~2 s cho 600k vòng.
+    QByteArray derived(keyBytes, Qt::Uninitialized);
+    const int ok = PKCS5_PBKDF2_HMAC(password.constData(), password.size(),
+                                     reinterpret_cast<const unsigned char *>(salt.constData()),
+                                     salt.size(), iterations, EVP_sha256(), keyBytes,
+                                     reinterpret_cast<unsigned char *>(derived.data()));
+    if (ok != 1)
+        return {};
     return derived;
 }
 
