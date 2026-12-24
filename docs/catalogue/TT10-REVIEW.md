@@ -1,5 +1,9 @@
 # Rà soát tài liệu theo TT10/2021/TT-BTNMT — 22/10/2026
 
+> Đây là ảnh chụp hiện trạng ngày 22/10/2026. Khi bàn giao, xem thêm
+> [checklist và bằng chứng nghiệm thu mới](../walkthrough/factory-preflight.md);
+> nội dung dưới đây không phải xác nhận tuân thủ ở thời điểm cài đặt.
+
 ## Phạm vi và nguồn
 
 Đối chiếu bản PDF người dùng cung cấp: `THAM_KHAO/thong tu 10-btnmt_2021.pdf`, đặc biệt Điều 39 (trang đánh số 44–46) và Phụ lục 15 (trang 101–105), với catalogue/datasheet và một số điểm mã nguồn liên quan. Không phải chứng nhận tuân thủ, không bao phủ toàn bộ hệ thống quan trắc, không xác minh tình trạng hiệu lực/sửa đổi pháp luật sau bản PDF này.

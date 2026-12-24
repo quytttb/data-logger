@@ -153,6 +153,7 @@ signals:
 private slots:
     void onDataReady(QVariantMap payload);
     void onModbusError(QString msg);
+    void onSensorUnavailable(int sensorId, const QString &reason);
     void onConnectionChanged(bool connected);
     void onModbusStopped();
     void onWorkerAsyncStopped();
@@ -184,7 +185,9 @@ private:
                        const QList<QVariantMap> &links);
     void syncLinkedDigitalCards(const QVariantMap &payload);
     void cacheReading(const QVariantMap &payload);
+    // Xoá dữ liệu hiện có (value/status/valid) — không bịa mẫu thay thế.
     void markReadingsUnavailable();
+    void markReadingUnavailable(int sensorId);
     void clearReadingsCache();
 
     MonitorModel            *m_model;

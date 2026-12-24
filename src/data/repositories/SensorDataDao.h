@@ -45,6 +45,18 @@ public:
     WindowAggregate aggregateWindow(int sensorId,
                                     const QDateTime &from, const QDateTime &to);
 
+    // Nạp toàn bộ mẫu trong cửa sổ để Tt10ReportWriter kiểm tra nhịp và mã
+    // trạng thái thực. ok=false là lỗi DB — caller phải retry, không được
+    // biến lỗi đọc thành "không có dữ liệu".
+    struct WindowSamples {
+        bool ok = false;
+        QString error;
+        QList<SensorData> samples;
+    };
+    WindowSamples loadWindowSamples(int sensorId,
+                                    const QDateTime &from,
+                                    const QDateTime &to);
+
     // Chunked variant (RetentionWorker) — deletes at most @p chunkSize rows per
     // transaction so a bulk purge never holds a write-lock on the WAL long
     // enough to stall the live writer. Returns total rows deleted.

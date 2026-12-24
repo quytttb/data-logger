@@ -2,6 +2,9 @@
 
 > Nguồn: [`data-quality-and-io-expansion.md`](data-quality-and-io-expansion.md).
 > Cập nhật trạng thái tại đây; không sửa plan để đổi phạm vi.
+> Chính sách TT10 dùng trong bản sửa trước nghiệm thu: không tự gán `02` khi
+> mất mẫu; bỏ kênh thiếu độ phủ, ghi chẩn đoán và kiểm tra mẫu với đầu nhận.
+> Ba phương án Q1 dưới đây là đề xuất lịch sử, không phải quy tắc xuất hiện hành.
 
 Ký hiệu: `[ ]` chưa làm · `[~]` đang làm · `[x]` xong · `[-]` bỏ
 

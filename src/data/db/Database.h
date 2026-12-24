@@ -8,7 +8,8 @@ public:
     // Phiên bản schema hiện tại, lưu trong PRAGMA user_version. Khi thêm bước
     // migration mới: tăng số này VÀ thêm bước tương ứng vào migrate() trước
     // khi stamp — nếu không DB cũ sẽ được đánh dấu là đã nâng cấp.
-    static constexpr int kSchemaVersion = 1;
+    // v2: lưu mốc cuối kỳ và định dạng report_log; bản cũ không được mở DB này.
+    static constexpr int kSchemaVersion = 2;
 
     // Initialise the engine, create all tables and run in-place migrations.
     // Must be called once before any DAO access.

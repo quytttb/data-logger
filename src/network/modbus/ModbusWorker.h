@@ -1,6 +1,7 @@
 #pragma once
 #include <QObject>
 #include <QTimer>
+#include <QElapsedTimer>
 #include <QVariantMap>
 #include <QList>
 #include <QHash>
@@ -8,6 +9,7 @@
 #include <QModbusReply>
 #include <functional>
 #include <optional>
+#include <QSet>
 #include "ModbusRtuHelper.h"
 #include "utils/system/AppDefaults.h"
 #include "utils/modbus/ModbusPortGuard.h"
@@ -51,6 +53,12 @@ public slots:
 signals:
     void dataReady(QVariantMap payload);
     void modbusError(QString message);
+    // Sự kiện mất dữ liệu THEO TỪNG cảm biến (silent slave, exception, giá
+    // trị NaN/Inf, kênh DI liên kết không đọc được...). Bắn MỘT LẦN cho mỗi
+    // lần chuyển trạng thái tốt→hỏng (latch), được arm lại khi có lần đọc
+    // tốt kế tiếp. Người nhận phải xoá giá trị/status/valid hiện có — không
+    // bịa 0, không bịa trạng thái, không ghi mẫu vào DB.
+    void sensorUnavailable(int sensorId, const QString &reason);
     void connectionChanged(bool connected);
     void alarmChanged(QVariantMap info);
     void workerStopped();
@@ -63,6 +71,16 @@ private slots:
 
 private:
     bool connectToPort();
+    // Stale theo lần đọc tốt cuối (AGENTS: không theo "giá trị không đổi"):
+    // quá staleAfterFor(pollInterval) không có lần đọc tốt nào → unavailable.
+    static qint64 staleAfterFor(qint64 pollIntervalMs) {
+        return qMax(pollIntervalMs * 3, qint64(10000));
+    }
+    void checkStaleSensors();
+    // Latch per-sensor: chỉ bắn sensorUnavailable khi chuyển trạng thái.
+    void notifySensorUnavailable(int sensorId, const QString &reason);
+    // Lần đọc tốt (đã xuất dataReady hoặc state xác thực) — arm lại latch.
+    void notifySensorGood(int sensorId);
     // Serial op pump (Qt 6 async, không QEventLoop lồng): mọi request Modbus
     // đi qua hàng đợi FIFO, mỗi lúc 1 in-flight. Mỗi step gửi request rồi
     // trả về event loop; finished/timeout chạy continuation. Cùng thread nên
@@ -78,9 +96,12 @@ private:
     void pollAnalogAsync(const QVariantMap &cfg, OpDone done);
     void pollStandaloneDiAsync(const QVariantMap &cfg, OpDone done);
     void pollStandaloneDoAsync(const QVariantMap &cfg, OpDone done);
+    // Đọc tuần tự các kênh DI liên kết. Callback nhận (states, allKnown):
+    // allKnown=false nghĩa là CẢ KÊNH fail (thiếu 1 số hạng ⇒ không xuất giá
+    // trị — quy tắc fail toàn kênh), không bịa state=false cho kênh hỏng.
     void readDiChain(const QList<QVariantMap> &channels, int idx,
                      QList<QVariantMap> results,
-                     std::function<void(QList<QVariantMap>)> done);
+                     std::function<void(QList<QVariantMap>, bool allKnown)> done);
     void writeDoChain(const QList<DoWrite> &writes, int idx, OpDone done);
     QList<DoWrite> buildDoWrites() const;
     void resetDoCoilsAsync(OpDone done);
@@ -136,4 +157,11 @@ private:
     QHash<int, bool>             m_alarmStates;
     QHash<int, QString>          m_alarmTypes;  // sensor_id -> current alarm type ("min"/"max"/...)
     QHash<int, bool>             m_doStates;
+    // Chất lượng dữ liệu per-sensor: lần đọc tốt cuối + latch unavailable đã
+    // bắn. Thời gian dùng QElapsedTimer (monotonic) — không bị NTP/giờ hệ
+    // thống chỉnh lùi-tiến kéo mẫu cũ thành "còn hạn" vô thời hạn. Xoá khi
+    // start() (phiên polling mới).
+    QElapsedTimer                m_uptime;     // start() → mốc monotonic
+    QHash<int, qint64>           m_lastGoodMs; // ms theo m_uptime
+    QSet<int>                    m_unavailableLatched;
 };

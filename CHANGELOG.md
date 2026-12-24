@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+- Nghiệm thu nhà máy: đánh dấu mất dữ liệu theo từng kênh RTU, không đổi
+  NaN thành `0` hay exception DI thành OFF. Modbus map v2 giữ nguyên layout;
+  Central mới đọc chất lượng riêng với mã TT10.
+- TT10: giữ dữ liệu 60 ngày, xuất một thông số mỗi dòng, không tự gán mã cho
+  kỳ thiếu dữ liệu. FTP thử lại tệp mới sau mất mạng và giữ file chờ định dạng
+  cũ để đối chiếu, không tự truyền hồi tố.
+- Cài Pi yêu cầu host và bản phát hành rõ ràng; workflow release checkout đúng
+  tag. Test RTU Linux dùng PTY nội bộ và có test tương thích với checkout Central
+  do người chạy chỉ định.
 - Review luồng đọc: GET cấu hình không ghi bù dữ liệu legacy và trả lỗi thay
   vì snapshot rỗng khi truy vấn thất bại. Không đổi contract REST/Modbus.
 - Bỏ phản hồi RTU hết hạn khỏi lượt chờ; dừng quét Tester không kẹt trạng thái

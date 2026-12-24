@@ -1,5 +1,6 @@
 #include "data/db/Database.h"
 #include "data/repositories/AuditLogDao.h"
+#include "data/repositories/ReportLogDao.h"
 #include "data/repositories/UserAccountDao.h"
 #include "utils/security/PasswordHasher.h"
 
@@ -116,6 +117,48 @@ private slots:
         QVERIFY(query.exec(QStringLiteral("PRAGMA user_version")));
         QVERIFY(query.next());
         QCOMPARE(query.value(0).toInt(), Database::kSchemaVersion);
+    }
+
+    void migrateV1KeepsLegacyReportWithoutQueueingIt()
+    {
+        // Tái tạo một report_log kiểu v1 trong DB tạm, bao gồm file đã hết
+        // số lần thử theo chính sách cũ. Migration không được gửi lại file đó.
+        {
+            ScopedDbConnection db;
+            QSqlQuery sql(db);
+            QVERIFY(sql.exec(QStringLiteral("DROP TABLE report_log")));
+            QVERIFY(sql.exec(QStringLiteral(R"(
+                CREATE TABLE report_log (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    file_path TEXT NOT NULL, remote_path TEXT NOT NULL DEFAULT '',
+                    status TEXT NOT NULL DEFAULT 'pending', retry_count INTEGER NOT NULL DEFAULT 0,
+                    created_at TEXT NOT NULL DEFAULT (datetime('now')),
+                    updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+                ))")));
+            QVERIFY(sql.exec(QStringLiteral("INSERT INTO report_log (file_path, status, retry_count) "
+                                            "VALUES ('legacy.txt', 'failed', 6)")));
+            QVERIFY(sql.exec(QStringLiteral("PRAGMA user_version = 1")));
+        }
+
+        for (int pass = 0; pass < 2; ++pass) {
+            closeAllConnections();
+            QVERIFY(Database::init(m_dbPath));
+            ScopedDbConnection db;
+            QSqlQuery sql(db);
+            QVERIFY(sql.exec(QStringLiteral("PRAGMA user_version")) && sql.next());
+            QCOMPARE(sql.value(0).toInt(), Database::kSchemaVersion);
+            QVERIFY(sql.exec(QStringLiteral("SELECT file_path,status,retry_count,format_version,window_end "
+                                            "FROM report_log")) && sql.next());
+            QCOMPARE(sql.value(0).toString(), QStringLiteral("legacy.txt"));
+            QCOMPARE(sql.value(1).toString(), QStringLiteral("failed"));
+            QCOMPARE(sql.value(2).toInt(), 6);
+            QCOMPARE(sql.value(3).toInt(), 0);
+            QVERIFY(sql.value(4).isNull());
+            QVERIFY(!sql.next());
+            ReportLogDao reports(db);
+            QVERIFY(reports.loadPending(10).isEmpty());
+            QVERIFY(!reports.lastGeneratedAt().isValid()); // Không lấy tệp cũ làm mốc gửi mới.
+        }
     }
 
     void userCrudAndCaseInsensitiveUsername()

@@ -38,6 +38,10 @@ public:
                      const QString &alarmType = {},
                      const QVariantList &diStates = {},
                      const QString &statusCode = {});
+    // Mất dữ liệu (sensorUnavailable): xoá value/raw về "—", status rỗng,
+    // gỡ alarm + DI states hiển thị. Giữ lastUpdate (thời điểm lần cập nhật
+    // tốt cuối — thông tin, không phải số đo). Không bịa 0 hay trạng thái.
+    void clearSensor(int sensorId);
     void setSensorStatus(int sensorId, const QString &status);
     void setAllStatus(const QString &status);
 

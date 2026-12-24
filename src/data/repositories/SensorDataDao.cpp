@@ -16,7 +16,12 @@ SensorData SensorDataDao::rowToData(const QSqlRecord &r) {
     d.status    = r.value("status").toString();
     d.isAlarm   = r.value("is_alarm").toBool();
     d.alarmType = r.value("alarm_type").toString();
-    d.recordedAt= QDateTime::fromString(r.value("recorded_at").toString(), Qt::ISODate);
+    d.recordedAt= QDateTime::fromString(r.value("recorded_at").toString(), Qt::ISODateWithMs);
+    if (!d.recordedAt.isValid())
+        d.recordedAt = QDateTime::fromString(r.value("recorded_at").toString(), Qt::ISODate);
+    if (!d.recordedAt.isValid())
+        d.recordedAt = QDateTime::fromString(r.value("recorded_at").toString(),
+                                             QStringLiteral("yyyy-MM-dd HH:mm:ss"));
     return d;
 }
 
@@ -169,14 +174,65 @@ SensorDataDao::WindowAggregate SensorDataDao::aggregateWindow(int sensorId,
     return agg;
 }
 
+SensorDataDao::WindowSamples SensorDataDao::loadWindowSamples(int sensorId,
+                                                              const QDateTime &from,
+                                                              const QDateTime &to) {
+    WindowSamples result;
+    QSqlQuery q(m_db);
+    // Prefilter qua chỉ mục theo biên ±1 ngày để bao mọi offset. SQLite
+    // lọc mốc tuyệt đối trước khi trả dòng cho C++: không nạp cả ngày dữ liệu
+    // mỗi kênh cho một kỳ vài phút. Writer kiểm tra lại biên chính xác.
+    // ISO không kèm offset do Edge cũ ghi là giờ địa phương của trạm.
+    const QString wideFrom = from.toUTC().addDays(-1)
+                                 .toString(QStringLiteral("yyyy-MM-dd'T'HH:mm:ss"));
+    const QString wideTo = to.toUTC().addDays(1)
+                               .toString(QStringLiteral("yyyy-MM-dd'T'HH:mm:ss"));
+    q.setForwardOnly(true);
+    q.prepare(R"(SELECT id, sensor_id, raw_value, value, status, is_alarm,
+                        alarm_type, recorded_at
+                 FROM sensor_data
+                  WHERE sensor_id=:sid
+                    AND recorded_at >= :wideFrom
+                    AND recorded_at <= :wideTo
+                    AND (CASE WHEN substr(recorded_at,-1)='Z'
+                                 OR substr(recorded_at,-6,1) IN ('+','-')
+                              THEN julianday(recorded_at)
+                              ELSE julianday(recorded_at,'utc') END)
+                         BETWEEN julianday(:utcFrom) AND julianday(:utcTo)
+                  ORDER BY recorded_at ASC, id ASC)");
+    q.bindValue(":sid", sensorId);
+    q.bindValue(":wideFrom", wideFrom);
+    q.bindValue(":wideTo", wideTo);
+    q.bindValue(":utcFrom", from.toUTC().addMSecs(-1).toString(Qt::ISODateWithMs));
+    q.bindValue(":utcTo", to.toUTC().addMSecs(1).toString(Qt::ISODateWithMs));
+    if (!q.exec()) {
+        result.ok = false;
+        result.error = q.lastError().text();
+        return result;
+    }
+    while (q.next())
+        result.samples.append(rowToData(q.record()));
+    result.ok = true;
+    return result;
+}
+
 int SensorDataDao::deleteOlderThanChunked(const QDateTime &cutoff, int chunkSize) {
     if (chunkSize <= 0) chunkSize = 50000;
-    const QString cutoffIso = cutoff.toString(Qt::ISODate);
+    // So sánh tuổi thật: chuỗi có offset khác nhau không tăng theo mốc UTC.
+    // Biên rộng giữ chỉ mục sargable và không xóa sớm ở ranh giới 60 ngày.
+    const QString wideCutoff = cutoff.toUTC().addDays(1).toString(Qt::ISODate);
+    const QString cutoffIso = cutoff.toUTC().addMSecs(-1).toString(Qt::ISODateWithMs);
     int total = 0;
     while (true) {
         QSqlQuery q(m_db);
-        q.prepare("DELETE FROM sensor_data WHERE id IN "
-                  "(SELECT id FROM sensor_data WHERE recorded_at < :cutoff LIMIT :lim)");
+        q.prepare(R"(DELETE FROM sensor_data WHERE id IN (
+            SELECT id FROM sensor_data WHERE recorded_at < :wideCutoff
+            AND (CASE WHEN substr(recorded_at,-1)='Z'
+                         OR substr(recorded_at,-6,1) IN ('+','-')
+                      THEN julianday(recorded_at)
+                      ELSE julianday(recorded_at,'utc') END) < julianday(:cutoff)
+            LIMIT :lim))");
+        q.bindValue(":wideCutoff", wideCutoff);
         q.bindValue(":cutoff", cutoffIso);
         q.bindValue(":lim", chunkSize);
         if (!q.exec())

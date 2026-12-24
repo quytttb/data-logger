@@ -41,7 +41,7 @@ Build layers (CMake): `utils → data → network → core → components → ap
 
 - **Phần cứng**: Raspberry Pi (ARM64), màn hình cảm ứng 7", USB-RS485 Dongle.
 - **OS**: Raspberry Pi OS 64-bit (Trixie trở lên)
-- **Qt**: 6.11+ từ [Qt Online Installer](https://www.qt.io/download), hoặc Qt 6.10+ từ apt (Ubuntu 25.04+)
+- **Qt**: 6.11+ (CI dùng 6.11.1) từ [Qt Online Installer](https://www.qt.io/download) hoặc bộ kit tương đương đủ module; Qt 6.10 từ apt không đáp ứng yêu cầu CMake.
 - **Compiler**: GCC 15+ (`g++-15`)
 
 ---
@@ -137,7 +137,8 @@ Bật trong **Settings → Connection → Modbus TCP Server** (Enable, Bind, Por
 
 Cờ chất lượng ở `+1` độc lập với mã TT10 ở `+4`; cảnh báo vượt ngưỡng
 không tự đổi trạng thái thành `02`. Central mới đọc cả v1 và v2; Central cũ
-chỉ đọc v1 sẽ từ chối map v2. Chi tiết:
+chỉ đọc v1 sẽ từ chối map v2. Khi bàn giao, dùng bản Central từ `f10e2d0` trở
+đi (ưu tiên `main` mới nhất), không ghép tag Central `v0.3.1` với Edge map v2. Chi tiết:
 `central_logger/docs/contracts/modbus-map-v2.md`.
 
 **Cổng mặc định**: `5020`. Để dùng cổng 502 chuẩn Modbus:
@@ -355,10 +356,18 @@ cd build-release
 QT_QPA_PLATFORM=offscreen ctest --output-on-failure -R '^(password_hasher_test|auth_data_test|auth_service_test|audit_test|calibration_dao_test|calibration_test|sensor_form_test|rest_config_test|monitor_table_model_test|tt10_test)$'
 ```
 
+`integration_modbus_test` chạy trên Linux (x86-64 và ARM64); test mở serial
+thật qua cặp PTY để xác nhận một slave im lặng không ngăn đọc tiếp slave khác.
+Không cần `socat`, `pymodbus` hay repo mô phỏng lân cận. Đây không phải test
+kiểm tra dongle và dây RS-485 tại trạm.
+
 Trước khi đưa vào vận hành cần kiểm tra trên chính Pi/màn hình: tốc độ đăng
 nhập, khóa/mở phiên, hiệu chuẩn khi đang polling, khởi động lại và mất điện giữa
 lần ghi; sau đó kiểm tra lại TT10/FTP và kết nối Central qua REST/QR/Modbus.
 Không coi kiểm tra cú pháp trên máy phát triển là thay thế các thử nghiệm này.
+Xem [checklist nghiệm thu nhà máy](docs/walkthrough/factory-preflight.md).
+Gói `.deb` khởi động lại kiosk khi cài; sao lưu trước và thử phục hồi trên thiết
+bị dự phòng, không nâng cấp trực tiếp trong ca đo mà chưa có phương án quay lui.
 
 ---
 

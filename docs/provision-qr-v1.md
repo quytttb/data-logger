@@ -34,16 +34,16 @@ Chuỗi UTF-8 **một dòng** (compact, không URL-encode), ví dụ:
 1. Add Logger → Scan QR (ảnh PNG/JPG hoặc camera)
 2. Parse JSON, kiểm tra `schema`
 3. Lưu `api_token`, kết nối `http://{host}:{api_port}/api/v1/...` với header `Authorization: Bearer <api_token>`
-4. Poll Modbus tại `{host}:{modbus_port}`, unit `modbus_unit_id` — FC03 analog + FC02 DI + FC01 DO (xem `docs/contracts/modbus-map-v1.md` trên Central)
+4. Poll Modbus tại `{host}:{modbus_port}`, unit `modbus_unit_id` — FC03 analog + FC02 DI + FC01 DO. Edge hiện xuất map v2 (xem `docs/contracts/modbus-map-v2.md` trên Central). Dùng bản Central đọc được v2; bản chỉ đọc v1 không tương thích.
 
 ## Xác minh
 
 ```bash
-curl -s -H "Authorization: Bearer <api_token từ QR>" \
-  "http://<host>:<api_port>/api/v1/health"
+curl --fail --silent --show-error -H "Authorization: Bearer $TOKEN" \
+  "http://<host>:<api_port>/api/v1/config"
 ```
 
-Kỳ vọng HTTP 200, body có `"ok": true`.
+Kỳ vọng HTTP 200 và snapshot có `revision`, `sensors`. Dùng token từ QR; không ghi token vào log hoặc phiếu nghiệm thu.
 
 ## Mẫu cố định (decoder test)
 

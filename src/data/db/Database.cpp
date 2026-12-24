@@ -237,8 +237,10 @@ bool Database::createTables(QSqlDatabase &db) {
             remote_path TEXT NOT NULL DEFAULT '',
             status TEXT NOT NULL DEFAULT 'pending',
             retry_count INTEGER NOT NULL DEFAULT 0,
-            created_at TEXT NOT NULL DEFAULT (datetime('now')),
-            updated_at TEXT NOT NULL DEFAULT (datetime('now'))
+            format_version INTEGER NOT NULL DEFAULT 0,
+            window_end TEXT DEFAULT NULL,
+            created_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now')),
+            updated_at TEXT NOT NULL DEFAULT (strftime('%Y-%m-%dT%H:%M:%fZ','now'))
         ))",
 
         R"(CREATE TABLE IF NOT EXISTS device_license (
@@ -374,6 +376,10 @@ bool Database::migrate(QSqlDatabase &db) {
         {"sensor",      "transmit_enabled",    "INTEGER NOT NULL DEFAULT 0"},
         {"app_config",  "auto_add_transmit",   "INTEGER NOT NULL DEFAULT 1"},
         {"report_log",  "remote_path",         "TEXT NOT NULL DEFAULT ''"},
+        // Report-only additive: phân biệt TXT định dạng TT10 mới (1) với file
+        // lịch sử chưa rõ hợp lệ (0) để FTP không tự gửi bản cũ sau khi nâng cap.
+        {"report_log",  "format_version",      "INTEGER NOT NULL DEFAULT 0"},
+        {"report_log",  "window_end",          "TEXT DEFAULT NULL"},
         // Audit M5: alarm hysteresis + configurable DO fail-safe policy.
         {"app_config",  "alarm_hysteresis",        "REAL NOT NULL DEFAULT 0"},
         {"app_config",  "do_failsafe_on_reconnect", "INTEGER NOT NULL DEFAULT 1"},

@@ -34,6 +34,13 @@ public:
     void setSensorMap(const QList<int> &sensorIds);
     void setDiDoMap(const QHash<int,int> &diMap, const QHash<int,int> &doMap);
     void updateValue(int sensorId, float value, quint16 statusCode, bool alarm = false);
+    // Đánh dấu một slot ANALOG hết dữ liệu (không đọc được / mẫu quá hạn):
+    // quality = chỉ bit stale (bit2), +4 = 0xFFFF (không có dữ liệu), cờ alarm
+    // và valid được xoá (không bịa alarm cho cảm biến chết). Byte giá trị
+    // +2..+3 GIỮ NGUYÊN — client phải đọc quality trước khi tin giá trị.
+    // Không-op cho DI/DO: FC01/FC02 không có kênh quality (giới hạn map v2,
+    // đã ghi rõ trong central_logger/docs/contracts/modbus-map-v2.md).
+    void markSensorStale(int sensorId);
     void updateDi(int sensorId, bool state);
     void updateDo(int sensorId, bool state);
     void setLoggerStatus(bool polling, bool rtuConnected);
@@ -50,7 +57,7 @@ public:
     static constexpr quint16 kStatusEmpty  = 0xFFFF; // "" stale/no data
     static constexpr quint16 kMapVersion = 2;
     static constexpr quint16 kQualityValid = 0x01;
-    static constexpr quint16 kQualityAlarm = 0x02;
+    static constexpr quint16 kQualityAlarm = 0x02; // ngưỡng — KHÔNG phải lỗi thiết bị
     static constexpr quint16 kQualityStale = 0x04;
 
 signals:

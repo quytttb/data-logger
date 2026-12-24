@@ -26,10 +26,12 @@ còn nghiệm thu phần cứng H1–H5.
 | [`plan/central-read-only-alignment-todo.md`](plan/central-read-only-alignment-todo.md) | Checklist theo phase + nghiệm thu phần cứng H1–H5 |
 | [`walkthrough/central-read-only-alignment.md`](walkthrough/central-read-only-alignment.md) | Baseline git, lỗi build WIP, bằng chứng `file:line`, kết quả test mốc |
 
-### Chất lượng dữ liệu (kế hoạch lớn, chưa triển khai mã)
+### Chất lượng dữ liệu và nghiệm thu nhà máy
 
-Ba câu hỏi Q1–Q3 vẫn chờ user chốt ở
-[`plan/data-quality-todo.md`](plan/data-quality-todo.md).
+Bản sửa trước triển khai đã xử lý mất dữ liệu theo kênh RTU, xuất TT10,
+retention và gửi bù FTP. Xem [bằng chứng và checklist nghiệm thu](walkthrough/factory-preflight.md).
+Các phần mở rộng Modbus TCP client và cảm biến phái sinh vẫn theo kế hoạch;
+không coi việc sửa chất lượng dữ liệu là hoàn tất các phần đó.
 
 | Tài liệu | Nội dung |
 |---|---|

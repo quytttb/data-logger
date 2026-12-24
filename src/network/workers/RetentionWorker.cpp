@@ -15,10 +15,19 @@ RetentionWorker::RetentionWorker(QObject *parent) : QObject(parent) {}
 void RetentionWorker::start() {
     if (m_purgeTimer) return;
     m_purgeTimer = new QTimer(this);
-    m_purgeTimer->setSingleShot(false);
-    m_purgeTimer->setInterval(kPurgeIntervalMs);
-    connect(m_purgeTimer, &QTimer::timeout, this, &RetentionWorker::purge);
-    m_purgeTimer->start(kFirstPurgeDelayMs); // lần đầu sau 1 phút, sau đó hằng ngày
+    // Lần đầu sau kFirstPurgeDelayMs, sau đó lặp hằng ngày. KHÔNG dùng
+    // m_purgeTimer->start(kFirstPurgeDelayMs) vì overload start(int) đổi luôn
+    // interval của timer thành 1 phút ⇒ purge chạy mỗi phút.
+    m_purgeTimer->setSingleShot(true);
+    m_purgeTimer->setInterval(kFirstPurgeDelayMs);
+    connect(m_purgeTimer, &QTimer::timeout, this, [this]() {
+        purge();
+        if (!m_purgeTimer) return;
+        m_purgeTimer->setSingleShot(false);
+        m_purgeTimer->setInterval(kPurgeIntervalMs);
+        m_purgeTimer->start();
+    });
+    m_purgeTimer->start();
 }
 
 void RetentionWorker::stop() {
@@ -63,7 +72,8 @@ int RetentionWorker::purgeReportLogs(ReportLogDao &dao, const QDateTime &cutoff)
     const auto old = dao.loadOlderThan(cutoff);
     for (const auto &log : old) {
         if (dao.remove(log.id)) {
-            QFile::remove(log.filePath); // đã upload thành công → xóa file local
+            if (!log.filePath.isEmpty())
+                QFile::remove(log.filePath); // đã upload/nodata → xóa file local (nếu có)
             ++deleted;
         }
     }

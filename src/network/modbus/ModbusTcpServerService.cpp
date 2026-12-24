@@ -128,6 +128,20 @@ void ModbusTcpServerService::updateValue(int sensorId, float value, quint16 stat
     refreshAnyAlarmBit();
 }
 
+void ModbusTcpServerService::markSensorStale(int sensorId) {
+    QMutexLocker lock(&m_mutex);
+    auto it = m_sensorSlots.find(sensorId);
+    if (it == m_sensorSlots.end() || !m_server) return;
+
+    const int base = kSensorBase + it.value() * kSensorStride;
+    // Chỉ bit stale: valid/alarm xoá — không bịa alarm hay giá trị 0 cho
+    // cảm biến mất dữ liệu. Byte +2..+3 giữ nguyên; client ignoring value
+    // khi không valid/stale theo contract. +4 = 0xFFFF (không có dữ liệu).
+    m_server->setData(QModbusDataUnit::HoldingRegisters, base + 1, kQualityStale);
+    m_server->setData(QModbusDataUnit::HoldingRegisters, base + 4, kStatusEmpty);
+    refreshAnyAlarmBit();
+}
+
 void ModbusTcpServerService::updateDi(int sensorId, bool state) {
     QMutexLocker lock(&m_mutex);
     auto it = m_diMap.find(sensorId);
@@ -166,13 +180,15 @@ void ModbusTcpServerService::setLoggerStatus(bool polling, bool rtuConnected) {
 
 void ModbusTcpServerService::refreshAnyAlarmBit() {
     if (!m_server) return;
+    // HR1 bit2 = "any alarm" theo nghĩa CẢNH BÁO NGƯỠNG (quality bit1), độc
+    // lập với mã TT10 ở +4. Lỗi thiết bị "02" là trạng thái thiết bị (đã hiển
+    // thị ở +4), không được biến thành cảnh báo ngưỡng ở HR1 — và ngược lại,
+    // một cảnh báo ngưỡng không bị TT10 che đi.
     bool anyAlarm = false;
     for (auto slot : std::as_const(m_sensorSlots)) {
         quint16 f = 0;
         m_server->data(QModbusDataUnit::HoldingRegisters, kSensorBase + slot * kSensorStride + 1, &f);
-        quint16 status = kStatusEmpty;
-        m_server->data(QModbusDataUnit::HoldingRegisters, kSensorBase + slot * kSensorStride + 4, &status);
-        if ((f & kQualityAlarm) || status == kStatusErr) { anyAlarm = true; break; }
+        if (f & kQualityAlarm) { anyAlarm = true; break; }
     }
     quint16 cur = 0;
     m_server->data(QModbusDataUnit::HoldingRegisters, HR_STATUS, &cur);

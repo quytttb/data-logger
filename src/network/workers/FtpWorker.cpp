@@ -2,13 +2,14 @@
 #include "data/db/Database.h"
 #include "data/repositories/ReportLogDao.h"
 #include "network/ftp/FtpClient.h"
-#include <QFile>
+#include <QFileInfo>
 #include <QDebug>
 
 namespace {
-constexpr int kTickIntervalMs      = 60 * 1000;  // scan pending reports each minute
+constexpr int kTickIntervalMs      = 60 * 1000;  // bounded retry cadence
 constexpr int kHeartbeatIntervalMs = 30 * 1000;  // liveness ping to MonitorController
 constexpr int kUploadTimeoutMs     = 2 * 60 * 1000; // H-2: không treo worker vô hạn khi FTP server im lặng
+constexpr int kUploadBatchSize     = 5; // bounded batch; failed rows rotate to back
 }
 
 FtpWorker::FtpWorker(QObject *parent) : QObject(parent) {}
@@ -80,21 +81,53 @@ void FtpWorker::tick() {
         if (!db.get().isOpen())
             return;
         ReportLogDao dao(db);
-        pending = dao.loadPending(5);
+        // Chỉ file định dạng TT10 mới (format_version >= 1); retry vô hạn,
+        // mỗi lượt tối đa kUploadBatchSize file, file lỗi bị đẩy về cuối hàng
+        // nhờ updated_at nên không làm đói các file phía sau.
+        pending = dao.loadPending(kUploadBatchSize);
     }
 
     for (auto &log : pending) {
         if (!m_running) break;
         QString error;
+        const QFileInfo fi(log.filePath);
+        // File thiếu/rỗng không được chiếm slot retry vô hạn: giữ nguyên bản
+        // ghi + file (nếu có), đánh dấu 'held' để điều tra thủ công, không xóa.
+        if (log.filePath.isEmpty() || !fi.exists() || fi.size() <= 0) {
+            const QString reason = log.filePath.isEmpty()
+                ? QStringLiteral("missing file path")
+                : (fi.exists() ? QStringLiteral("empty file") : QStringLiteral("local file missing"));
+            {
+                ScopedDbConnection db2;
+                ReportLogDao dao2(db2);
+                if (!dao2.updateStatus(log.id, QStringLiteral("held"), log.retryCount))
+                    qWarning() << "FtpWorker: cannot mark report held" << log.id;
+            }
+            qWarning().noquote() << QStringLiteral("FtpWorker: holding invalid report %1 (%2)")
+                                        .arg(log.filePath, reason);
+            emit uploadFailed(log.filePath, reason);
+            continue;
+        }
         if (uploadFile(log.filePath, log.remotePath.isEmpty() ? cfgRemote : log.remotePath, &error)) {
-            ScopedDbConnection db2;
-            ReportLogDao dao2(db2);
-            dao2.updateStatus(log.id, "success");
-            emit uploadSuccess(log.filePath, log.remotePath.isEmpty() ? cfgRemote : log.remotePath);
+            bool updated = false;
+            {
+                ScopedDbConnection db2;
+                ReportLogDao dao2(db2);
+                updated = dao2.updateStatus(log.id, QStringLiteral("success"));
+            }
+            if (updated) {
+                emit uploadSuccess(log.filePath, log.remotePath.isEmpty() ? cfgRemote : log.remotePath);
+            } else {
+                qWarning() << "FtpWorker: uploaded but cannot mark success in report_log" << log.id;
+                emit uploadFailed(log.filePath, QStringLiteral("cannot persist upload status"));
+            }
         } else {
-            ScopedDbConnection db2;
-            ReportLogDao dao2(db2);
-            dao2.updateStatus(log.id, "failed", log.retryCount + 1);
+            {
+                ScopedDbConnection db2;
+                ReportLogDao dao2(db2);
+                if (!dao2.updateStatus(log.id, QStringLiteral("failed"), log.retryCount + 1))
+                    qWarning() << "FtpWorker: cannot record failed attempt" << log.id;
+            }
             qWarning().noquote() << QStringLiteral("FtpWorker upload error: %1 (%2)")
                                         .arg(log.filePath, error);
             emit uploadFailed(log.filePath, error);
@@ -103,9 +136,16 @@ void FtpWorker::tick() {
 }
 
 bool FtpWorker::uploadFile(const QString &localPath, const QString &remoteDir, QString *error) {
-    if (!QFile::exists(localPath)) {
+    const QFileInfo fi(localPath);
+    if (!fi.exists()) {
         if (error)
             *error = QStringLiteral("local file missing: ") + localPath;
+        return false;
+    }
+    // Không bao giờ upload file rỗng (fail-closed TT10: bucket NoData không tạo file).
+    if (fi.size() <= 0) {
+        if (error)
+            *error = QStringLiteral("local file empty, refusing upload: ") + localPath;
         return false;
     }
 

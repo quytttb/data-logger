@@ -33,10 +33,10 @@ private:
 
     static constexpr int kFirstPurgeDelayMs = 60 * 1000;         // 1 phút sau khởi động
     static constexpr int kPurgeIntervalMs   = 24 * 60 * 60 * 1000; // hằng ngày
-    // Bản ghi sensor đồng bộ 30 ngày với file TXT báo cáo gửi Sở
-    // (kReportKeepDays) — hết hạn là xóa cả hai.
-    static constexpr int kSensorDataKeepDays = 30;
-    static constexpr int kReportKeepDays     = 30;  // báo cáo đã upload: giữ local 30 ngày
+    // Giữ sensor_data và báo cáo đã hoàn tất >= 60 ngày. Không bao giờ xóa
+    // báo cáo còn trong hàng đợi (pending/failed).
+    static constexpr int kSensorDataKeepDays = 60;
+    static constexpr int kReportKeepDays     = 60;  // báo cáo đã upload/nodata: giữ local 60 ngày
     static constexpr int kLogKeepDays        = 14;
     // Nhật ký thao tác giữ 1 năm để còn đối chiếu khi khiếu nại/vận hành.
     static constexpr int kAuditKeepDays      = 365;

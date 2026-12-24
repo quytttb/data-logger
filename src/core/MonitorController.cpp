@@ -294,8 +294,9 @@ void MonitorController::startWorkerThreads(const AppConfig &cfg,
     // quit() trực tiếp sẽ loại bỏ event stop queued chưa dispatch.
     connect(mbWorker, &ModbusWorker::workerStopped,     m_modbusThread, &QThread::quit);
     connect(mbWorker, &ModbusWorker::workerStopped,     this, &MonitorController::onModbusStopped);
-    connect(mbWorker, &ModbusWorker::dataReady,         this, &MonitorController::onDataReady);
+     connect(mbWorker, &ModbusWorker::dataReady,         this, &MonitorController::onDataReady);
     connect(mbWorker, &ModbusWorker::modbusError,       this, &MonitorController::onModbusError);
+    connect(mbWorker, &ModbusWorker::sensorUnavailable, this, &MonitorController::onSensorUnavailable);
     connect(mbWorker, &ModbusWorker::connectionChanged, this, &MonitorController::onConnectionChanged);
     connect(mbWorker, &ModbusWorker::alarmChanged,      this, &MonitorController::onAlarmChanged);
     connect(mbWorker, &ModbusWorker::heartbeat,         this, &MonitorController::registerHeartbeat);
@@ -445,7 +446,7 @@ void MonitorController::refreshSensors() {
         stopPollingWithIntent(AfterStop::Restart);
         return;
     }
-    
+
     QList<Sensor> sensors;
     {
         ScopedDbConnection db;
@@ -474,7 +475,7 @@ void MonitorController::refreshSensorsFromList(const QList<QVariantMap> &maps) {
         stopPollingWithIntent(AfterStop::Restart);
         return;
     }
-    
+
     m_model->loadSensors(maps);
     resetTrendBuffers(maps);
 }
@@ -529,7 +530,7 @@ void MonitorController::onDataReady(QVariantMap payload) {
             coloredDi.append(QVariantMap{{"label", label}, {"color", color}});
         }
     }
-    
+
     // Sort by priority: Error > Maintenance > Calibrating > Monitoring
     std::sort(coloredDi.begin(), coloredDi.end(), [](const QVariant &a, const QVariant &b) {
         QString labelA = a.toMap().value("label").toString();
@@ -572,6 +573,12 @@ void MonitorController::onDataReady(QVariantMap payload) {
 
 void MonitorController::onModbusError(QString msg) {
     if (m_isStopping) return;
+    // Chỉ lỗi MỨC KẾT NỐI/transport đi vào đây (connection lost, cannot
+    // connect, port busy, awaiter hang) — ModbusWorker không phát lỗi
+    // per-sensor trên signal này nữa. m_errorCount: đếm cộng dồn (badge UI);
+    // m_consecutiveErrors: chuỗi lỗi kết nối, chỉ dùng để phản ứng mất bus.
+    // Trạng thái hỏng per-sensor được báo riêng qua onSensorUnavailable
+    // (thẻ "—", REST invalid, Modbus stale bit, badge).
     ++m_errorCount;
     ++m_consecutiveErrors;
     emit errorCountChanged();
@@ -591,6 +598,25 @@ void MonitorController::onModbusError(QString msg) {
                              .arg(m_consecutiveErrors));
         scheduleRetry(QStringLiteral("Modbus: %1 consecutive errors").arg(m_consecutiveErrors));
     }
+}
+
+void MonitorController::onSensorUnavailable(int sensorId, const QString &reason) {
+    if (!m_isPolling || m_isStopping) return;
+    // Lỗi per-sensor KHÔNG đi vào chuỗi retry toàn cục (một slave im lặng
+    // không được hạ cả bus) — chỉ đếm badge cộng dồn + xoá dữ liệu hiện có.
+    ++m_errorCount;
+    emit errorCountChanged();
+    qWarning().noquote() << QStringLiteral("Sensor %1 unavailable: %2").arg(sensorId).arg(reason);
+    // Chỉ XOÁ dữ liệu hiện có trên từng kênh xuất — không bịa 0, không bịa
+    // trạng thái, không phát alarm, KHÔNG ghi mẫu thay thế xuống DB (sự kiện
+    // này không tạo dataReady mới):
+    //  - Edge model: thẻ về "—", alarm hiển thị gỡ bỏ.
+    m_model->clearSensor(sensorId);
+    //  - REST cache: value/status/valid xoá, giữ bản ghi cho sensor_id.
+    markReadingUnavailable(sensorId);
+    //  - Modbus map v2: quality = stale (bit2), +4 = 0xFFFF. Không-op với
+    //    DI/DO (FC01/02 không có kênh quality — giới hạn map v2).
+    if (m_mbtcp) m_mbtcp->markSensorStale(sensorId);
 }
 
 void MonitorController::onConnectionChanged(bool connected) {
@@ -896,9 +922,21 @@ void MonitorController::cacheReading(const QVariantMap &payload) {
 void MonitorController::markReadingsUnavailable() {
     QMutexLocker lock(&m_readingsMutex);
     for (auto &v : m_readingsCache) {
+        // Xoá giá trị/status, đánh dấu invalid — không giữ số cũ như thể vẫn
+        // hợp lệ, không bịa 0 thay thế.
+        v["value"]  = QVariant();
         v["status"] = QString();
-        v["valid"] = false;
+        v["valid"]  = false;
     }
+}
+
+void MonitorController::markReadingUnavailable(int sensorId) {
+    QMutexLocker lock(&m_readingsMutex);
+    auto it = m_readingsCache.find(sensorId);
+    if (it == m_readingsCache.end()) return; // chưa có mẫu nào — không tạo mới
+    (*it)["value"]  = QVariant();
+    (*it)["status"] = QString();
+    (*it)["valid"]  = false;
 }
 
 void MonitorController::clearReadingsCache() {

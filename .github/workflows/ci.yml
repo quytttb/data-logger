@@ -38,7 +38,7 @@ jobs:
             libxcb-image0 libxcb-keysyms1 libxcb-randr0 libxcb-render-util0 \
             libxcb-shape0 libxcb-sync1 libxcb-xfixes0 libxcb-xkb1 \
             libwayland-dev libwayland-client0 \
-            patchelf socat python3 python3-pymodbus
+            patchelf python3
 
       - name: Install Qt
         uses: jurplel/install-qt-action@v4.4.1
@@ -73,7 +73,7 @@ jobs:
         env:
           QT_QPA_PLATFORM: offscreen
         working-directory: build-ci
-        run: ctest --output-on-failure
+        run: ctest --output-on-failure --no-tests=error
 
       - name: QML lint
         run: |

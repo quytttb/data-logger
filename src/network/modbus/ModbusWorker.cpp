@@ -8,6 +8,7 @@
 #include <QSet>
 #include <QPair>
 #include <cmath>
+#include <limits>
 #include <utility>
 
 namespace {
@@ -75,6 +76,12 @@ void ModbusWorker::setDigitalIos(const QHash<int, QList<QVariantMap>> &ioMap) {
 
 void ModbusWorker::start() {
     m_running = true;
+    // Phiên polling mới: trạng thái chất lượng per-sensor bắt đầu từ đầu,
+    // mốc monotonic QElapsedTimer khởi động lại cùng lúc (giá trị lưu trong
+    // m_lastGoodMs là ms theo m_uptime — không đổi theo giờ hệ thống).
+    m_lastGoodMs.clear();
+    m_unavailableLatched.clear();
+    m_uptime.start();
 
     m_client = new QModbusRtuSerialClient(this);
 
@@ -229,6 +236,9 @@ void ModbusWorker::onPollTimer() {
         QTimer::singleShot(m_backoffMs, this, &ModbusWorker::tryReconnect);
         return;
     }
+    // Stale theo lần đọc tốt cuối: cảm biến từng có dữ liệu mà quá hạn không
+    // có lần đọc tốt nào → unavailable (mất dữ liệu lâu không kịp báo lỗi).
+    checkStaleSensors();
     // Round trước chưa xong (timeout chồng chất) — bỏ qua tick này để pump
     // không bao giờ có 2 in-flight (bản block cũ serialize bằng block).
     if (m_pumpActive || !m_opQueue.isEmpty()) return;
@@ -240,6 +250,39 @@ void ModbusWorker::onPollTimer() {
 void ModbusWorker::pollSensorAt(int idx, const QList<QVariantMap> &due) {
     if (!m_running || idx >= due.size()) { opDone(); return; }
     pollSensorAsync(due[idx], [this, idx, due]() { pollSensorAt(idx + 1, due); });
+}
+
+// ── Chất lượng dữ liệu per-sensor ─────────────────────────────────────
+// Latch: mỗi lần chuyển tốt→hỏng bắn đúng 1 sensorUnavailable; lần đọc tốt
+// kế tiếp arm lại. Nhờ vậy silent slave không spam, nhưng trạng thái luôn
+// phản ánh dữ liệu thật (không giữ số cũ vô thời hạn). Lỗi per-sensor đi
+// qua sensorUnavailable — KHÔNG qua modbusError (chuỗi retry toàn cục chỉ
+// dành cho lỗi transport thật).
+
+void ModbusWorker::notifySensorUnavailable(int sensorId, const QString &reason) {
+    if (m_unavailableLatched.contains(sensorId)) return;
+    m_unavailableLatched.insert(sensorId);
+    emit sensorUnavailable(sensorId, reason);
+}
+
+void ModbusWorker::notifySensorGood(int sensorId) {
+    m_lastGoodMs[sensorId] = m_uptime.elapsed(); // monotonic — miễn nhiễm NTP
+    m_unavailableLatched.remove(sensorId);
+}
+
+void ModbusWorker::checkStaleSensors() {
+    if (m_lastGoodMs.isEmpty()) return;
+    const qint64 now = m_uptime.elapsed();
+    const qint64 staleAfter = staleAfterFor(m_defaultPollInterval);
+    for (const auto &cfg : m_sensors) {
+        const int id = cfg["id"].toInt();
+        const auto it = m_lastGoodMs.constFind(id);
+        if (it == m_lastGoodMs.constEnd()) continue; // chưa từng có dữ liệu tốt
+        const qint64 sinceGood = now - it.value();
+        if (sinceGood <= staleAfter) continue;
+        notifySensorUnavailable(id,
+            QStringLiteral("no good read for %1 ms").arg(sinceGood));
+    }
 }
 
 void ModbusWorker::onHeartbeatTimer() {
@@ -272,7 +315,11 @@ void ModbusWorker::pollAnalogAsync(const QVariantMap &cfg, OpDone done) {
     QModbusDataUnit request(regEnum, address, count);
     auto *reply = m_client->sendReadRequest(request, slaveId);
     if (!reply) {
-        emit modbusError(QStringLiteral("sensor %1: no reply").arg(sensorId));
+        // Client không nhận request (transport đang hỏng) — không reset bus ở
+        // đây: onPollTimer tick sau sẽ thấy state != Connected và đi đường
+        // reconnect riêng. Các sensor khác vẫn được poll tiếp trong round.
+        // Lỗi per-sensor KHÔNG đi vào modbusError (chuỗi retry toàn cục).
+        notifySensorUnavailable(sensorId, QStringLiteral("no reply"));
         done();
         return;
     }
@@ -281,25 +328,37 @@ void ModbusWorker::pollAnalogAsync(const QVariantMap &cfg, OpDone done) {
                     QModbusReply *reply, bool timedOut) {
         if (!m_running) return; // stop() giữa chừng — drop, pump đã reset
         if (timedOut || !reply) {
-            emit modbusError(QStringLiteral("sensor %1: reply timeout").arg(sensorId));
+            // Watchdog của awaiter cháy = treo tầng transport thật (Qt không
+            // ngay cả báo timeout cho reply) → reset kết nối. Heartbeat vẫn
+            // chạy tiếp (resetConnectionAfterHang không còn dừng heartbeat).
+            // Lỗi transport: được phép vào chuỗi retry toàn cục.
+            emit modbusError(QStringLiteral("sensor %1: awaiter hang").arg(sensorId));
+            notifySensorUnavailable(sensorId, QStringLiteral("transport hang"));
             resetConnectionAfterHang();
             done();
             return;
         }
         if (reply->error() != QModbusDevice::NoError) {
-            emit modbusError(QStringLiteral("sensor %1: %2")
-                             .arg(sensorId).arg(reply->errorString()));
+            // Bao gồm TimeoutError của Qt (slave im lặng): lỗi CỦA SENSOR này,
+            // KHÔNG phải lý do reset cả bus — các poll khác tiếp tục. Mất
+            // liên lạc ≠ "02": không có dữ liệu, không bịa trạng thái.
+            notifySensorUnavailable(sensorId, reply->errorString());
             done();
             return;
         }
 
-        double rawValue = ModbusCodec::decodeDataUnit(reply->result(), dataType, dataFormat);
-
-        double value = Formula::applyFormula(rawValue, coeff);
-        if (!std::isfinite(value))
-            value = 0.0;
-        if (!std::isfinite(rawValue))
-            rawValue = 0.0;
+        const double rawValue = ModbusCodec::decodeDataUnit(reply->result(), dataType, dataFormat);
+        const double value = Formula::applyFormula(rawValue, coeff);
+        // NaN/Inf hoặc giá trị scale vượt phạm vi float32 (Modbus map v2 xuất
+        // float32) phải bị chặn TRƯỚC khi round/convert — công thức hệ số
+        // lớn không được biến thành Inf, NaN không được nuốt thành 0.0.
+        const double kFloatMax = double(std::numeric_limits<float>::max());
+        if (!std::isfinite(rawValue) || !std::isfinite(value)
+                || std::fabs(value) > kFloatMax) {
+            notifySensorUnavailable(sensorId, QStringLiteral("reading not representable"));
+            done();
+            return;
+        }
 
         auto minTh = cfg.value("min_threshold");
         auto maxTh = cfg.value("max_threshold");
@@ -328,13 +387,29 @@ void ModbusWorker::pollAnalogAsync(const QVariantMap &cfg, OpDone done) {
             const QList<QVariantMap> channels = m_digitalIos.value(sensorId);
             readDiChain(channels, 0, {},
                     [this, sensorId, value, rawValue, isAlarm, alarmType, done](
-                            QList<QVariantMap> diStates) {
+                            QList<QVariantMap> diStates, bool allKnown) {
                 if (!m_running) return;
+                // Fail toàn kênh: thiếu một số hạng (kênh DI liên kết không
+                // đọc được) ⇒ không xuất giá trị — tuyệt đối không suy diễn
+                // status "00" (Đang đo) khi không xác thực được DI.
+                if (!allKnown) {
+                    notifySensorUnavailable(sensorId,
+                        QStringLiteral("linked DI channel unreadable"));
+                    done();
+                    return;
+                }
+
                 QVariantList doStatesList;
                 for (const auto &ch : m_digitalIos.value(sensorId)) {
-                    if (ch.value("io_type") == "DO" && ch.value("active", true).toBool())
+                    if (ch.value("io_type") == "DO" && ch.value("active", true).toBool()) {
+                        const int doId = ch["id"].toInt();
+                        // Chỉ báo state đã XÁC NHẬN (ghi coil thành công hoặc
+                        // đọc lại được). Chưa xác nhận → null, không bịa false.
                         doStatesList.append(QVariantMap{{"id", ch["id"]},
-                            {"state", m_doStates.value(ch["id"].toInt(), false)}});
+                            {"state", m_doStates.contains(doId)
+                                          ? QVariant(m_doStates.value(doId))
+                                          : QVariant()}});
+                    }
                 }
 
                 QString status = QStringLiteral("00");
@@ -361,6 +436,11 @@ void ModbusWorker::pollAnalogAsync(const QVariantMap &cfg, OpDone done) {
                     {"di_states",   diStatesList},
                     {"do_states",   doStatesList},
                 });
+                // Mẫu tốt đã xuất: arm lại latch stale cho sensor + mọi kênh
+                // DI liên kết đã đọc xác thực trong round này.
+                notifySensorGood(sensorId);
+                for (const auto &di : diStates)
+                    notifySensorGood(di["id"].toInt());
                 done();
             });
         });
@@ -417,21 +497,27 @@ void ModbusWorker::writeDoChain(const QList<DoWrite> &writes, int idx, OpDone do
         if (timedOut || !reply) {
             // Cũ: break (bỏ các write còn lại) nhưng vẫn tiếp tục sensor flow
             // (DI read fail-fast trên client null) — ở đây done() để chain
-            // trên (pollAnalog) đi tiếp, giữ đúng semantics.
+            // trên (pollAnalog) đi tiếp, giữ đúng semantics. Watchdog awaiter
+            // cháy = treo transport thật → reset.
             emit modbusError(QStringLiteral("DO coil %1 write timeout").arg(writes[idx].doId));
             resetConnectionAfterHang();
             done();
             return;
         }
-        if (reply->error() == QModbusDevice::NoError)
+        if (reply->error() == QModbusDevice::NoError) {
             m_doStates[writes[idx].doId] = writes[idx].want;  // only trust on confirmed write
+            notifySensorGood(writes[idx].doId);               // state xác thực → arm lại latch
+        } else if (!m_doStates.contains(writes[idx].doId)) {
+            // Ghi lỗi và chưa từng xác nhận state nào → không được báo false.
+            notifySensorUnavailable(writes[idx].doId, reply->errorString());
+        }
         writeDoChain(writes, idx + 1, done);
     });
 }
 
 void ModbusWorker::readDiChain(const QList<QVariantMap> &channels, int idx,
                                QList<QVariantMap> results,
-                               std::function<void(QList<QVariantMap>)> done) {
+                               std::function<void(QList<QVariantMap>, bool allKnown)> done) {
     if (!m_running) return;
     // Bỏ qua kênh không phải DI/inactive (giữ đúng filter bản block).
     while (idx < channels.size()) {
@@ -440,43 +526,62 @@ void ModbusWorker::readDiChain(const QList<QVariantMap> &channels, int idx,
             break;
         ++idx;
     }
-    if (!m_client || m_client->state() != QModbusDevice::ConnectedState || idx >= channels.size()) {
-        done(results);
+    if (idx >= channels.size()) {
+        done(results, true); // mọi kênh DI đã đọc xác thực (hoặc không có kênh)
+        return;
+    }
+    if (!m_client || m_client->state() != QModbusDevice::ConnectedState) {
+        // Mất client giữa chain → phần còn lại không xác thực được → fail
+        // toàn kênh, không bịa state cho kênh chưa đọc.
+        done(results, false);
         return;
     }
     const auto ch = channels[idx];
     const int addr    = ch.value("address", ch.value("register_address", 0)).toInt();
     const int slaveId = ch["slave_id"].toInt();
+    const int diId    = ch["id"].toInt();
 
     QModbusDataUnit req(QModbusDataUnit::DiscreteInputs, addr, 1);
     auto *reply = m_client->sendReadRequest(req, slaveId);
     if (!reply) {
-        results.append({{"id", ch["id"]}, {"label", ch["label"]},
-                        {"di_type", ch["di_type"]}, {"state", QVariant()}});
-        readDiChain(channels, idx + 1, results, done);
+        // FC02 không có kênh quality: kênh hỏng không được báo false — báo
+        // unavailable và fail toàn kênh (không suy diễn "00" từ DI thiếu).
+        notifySensorUnavailable(diId, QStringLiteral("no reply"));
+        done(results, false);
         return;
     }
     m_awaiter.sendAndAwait(reply, replyWaitMs(),
-            [this, channels, idx, ch, results, done](QModbusReply *reply, bool timedOut) mutable {
+            [this, channels, idx, ch, diId, results, done](QModbusReply *reply, bool timedOut) mutable {
         if (!m_running) return;
         if (timedOut || !reply) {
-            // Cũ: break — abort các DI còn lại, trả kết quả đã có.
-            emit modbusError(QStringLiteral("DI channel %1 timeout").arg(ch["id"].toInt()));
+            // Watchdog awaiter cháy = treo transport thật → reset, dừng chain.
+            emit modbusError(QStringLiteral("DI channel %1 awaiter hang").arg(diId));
+            notifySensorUnavailable(diId, QStringLiteral("transport hang"));
             resetConnectionAfterHang();
-            done(results);
+            done(results, false);
             return;
         }
-        bool state = false;
-        if (reply->error() == QModbusDevice::NoError) state = reply->result().value(0);
+        if (reply->error() != QModbusDevice::NoError) {
+            // Exception/timeout của slave: KHÔNG bịa state=false (FC01/02
+            // không có quality — giới hạn đã ghi trong contract v2). Fail
+            // toàn kênh; card DI liên kết sẽ bị xoá, không suy diễn "00".
+            notifySensorUnavailable(diId, reply->errorString());
+            done(results, false);
+            return;
+        }
         results.append({{"id", ch["id"]}, {"label", ch.value("label")},
-                        {"di_type", ch.value("di_type")}, {"state", state}});
+                        {"di_type", ch.value("di_type")}, {"state", reply->result().value(0) != 0}});
+        notifySensorGood(diId);
         readDiChain(channels, idx + 1, results, done);
     });
 }
 
 void ModbusWorker::resetConnectionAfterHang() {
     if (m_pollTimer)      m_pollTimer->stop();
-    if (m_heartbeatTimer) m_heartbeatTimer->stop();
+    // Heartbeat KHÔNG dừng: nó là tín hiệu sống của worker, không phụ thuộc
+    // kết nối. Dừng heartbeat ở đây từng khiến watchdog tưởng worker chết
+    // trong lúc backoff và kích hoạt retry song song (lỗi "silent slave /
+    // reset heartbeat" — worker còn sống nhưng bị watchdog kết tội).
     m_connected = false;
     if (m_client) {
         m_client->disconnectDevice();
@@ -500,7 +605,7 @@ void ModbusWorker::pollStandaloneDiAsync(const QVariantMap &cfg, OpDone done) {
     QModbusDataUnit request(QModbusDataUnit::DiscreteInputs, address, 1);
     auto *reply = m_client->sendReadRequest(request, slaveId);
     if (!reply) {
-        emit modbusError(QStringLiteral("DI no reply sensor %1").arg(sensorId));
+        notifySensorUnavailable(sensorId, QStringLiteral("no reply"));
         done();
         return;
     }
@@ -508,14 +613,22 @@ void ModbusWorker::pollStandaloneDiAsync(const QVariantMap &cfg, OpDone done) {
             [this, sensorId, done](QModbusReply *reply, bool timedOut) {
         if (!m_running) return;
         if (timedOut || !reply) {
+            // Watchdog awaiter cháy = treo transport thật → reset.
             emit modbusError(QStringLiteral("DI reply timeout sensor %1").arg(sensorId));
+            notifySensorUnavailable(sensorId, QStringLiteral("transport hang"));
             resetConnectionAfterHang();
             done();
             return;
         }
-        bool state = false;
-        if (reply->error() == QModbusDevice::NoError)
-            state = reply->result().value(0);
+        if (reply->error() != QModbusDevice::NoError) {
+            // Exception/timeout slave (gồm Qt TimeoutError — slave im lặng):
+            // KHÔNG bịa state=false/status "00"; sensor này unavailable, các
+            // poll khác tiếp tục. Không đi vào modbusError (retry toàn cục).
+            notifySensorUnavailable(sensorId, reply->errorString());
+            done();
+            return;
+        }
+        const bool state = reply->result().value(0) != 0;
 
         emit dataReady({
             {"sensor_id",   sensorId},
@@ -527,6 +640,7 @@ void ModbusWorker::pollStandaloneDiAsync(const QVariantMap &cfg, OpDone done) {
             {"alarm_type",  QStringLiteral("")},
             {"di_states",   QVariantList{}},
         });
+        notifySensorGood(sensorId);
         done();
     });
 }
@@ -540,7 +654,7 @@ void ModbusWorker::pollStandaloneDoAsync(const QVariantMap &cfg, OpDone done) {
     QModbusDataUnit request(QModbusDataUnit::Coils, address, 1);
     auto *reply = m_client->sendReadRequest(request, slaveId);
     if (!reply) {
-        emit modbusError(QStringLiteral("DO no reply sensor %1").arg(sensorId));
+        notifySensorUnavailable(sensorId, QStringLiteral("no reply"));
         done();
         return;
     }
@@ -548,19 +662,24 @@ void ModbusWorker::pollStandaloneDoAsync(const QVariantMap &cfg, OpDone done) {
             [this, sensorId, done](QModbusReply *reply, bool timedOut) {
         if (!m_running) return;
         if (timedOut || !reply) {
+            // Watchdog awaiter cháy = treo transport thật → reset.
             emit modbusError(QStringLiteral("DO reply timeout sensor %1").arg(sensorId));
+            notifySensorUnavailable(sensorId, QStringLiteral("transport hang"));
             resetConnectionAfterHang();
             done();
             return;
         }
-        bool state = false;
         if (reply->error() != QModbusDevice::NoError) {
-            emit modbusError(QStringLiteral("DO sensor %1: %2").arg(sensorId).arg(reply->errorString()));
+            // Không phát OFF giả — giữ trạng thái cũ, tránh ghi DB sai; báo
+            // unavailable để UI/REST biết dữ liệu không còn tin cậy. Không
+            // đi vào modbusError (lỗi per-sensor, không phải mất bus).
+            notifySensorUnavailable(sensorId, reply->errorString());
             done();
-            return; // Không phát OFF giả — giữ trạng thái cũ, tránh ghi DB sai
+            return;
         }
-        state = reply->result().value(0);
+        const bool state = reply->result().value(0) != 0;
         m_doStates[sensorId] = state;
+        notifySensorGood(sensorId);
 
         emit dataReady({
             {"sensor_id",   sensorId},
@@ -620,14 +739,18 @@ void ModbusWorker::resetWriteAt(const QList<DoWrite> &writes, int idx, OpDone do
         const int doId = writes[idx].doId;
         if (timedOut || !reply) {
             emit modbusError(QStringLiteral("DO coil %1 reset timeout").arg(doId));
+            notifySensorUnavailable(doId, QStringLiteral("transport hang"));
             resetConnectionAfterHang();
             done(); // connection was reset — abort remaining resets
             return;
         }
-        if (reply->error() == QModbusDevice::NoError)
+        if (reply->error() == QModbusDevice::NoError) {
             m_doStates[doId] = false;
-        else
+            notifySensorGood(doId);
+        } else {
             m_doStates.remove(doId);  // leave unknown so updateDoCoils retries
+            notifySensorUnavailable(doId, reply->errorString());
+        }
         resetWriteAt(writes, idx + 1, done);
     });
 }

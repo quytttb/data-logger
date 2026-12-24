@@ -5,6 +5,22 @@ target_include_directories(modbus_tcp_status_test PRIVATE ${CMAKE_SOURCE_DIR}/sr
 target_link_libraries(modbus_tcp_status_test PRIVATE Qt6::Core Qt6::Network Qt6::SerialBus Qt6::Test datalogger_network)
 add_test(NAME modbus_tcp_status_test COMMAND modbus_tcp_status_test)
 
+# Nghiệm thu hai repo: dùng parser thật của Central ở checkout do người chạy chỉ định.
+# Checkout Edge độc lập/CI không cần repo lân cận.
+set(DATALOGGER_CENTRAL_SOURCE_ROOT "" CACHE PATH "Checkout Central Logger để test tương thích")
+if(DATALOGGER_CENTRAL_SOURCE_ROOT)
+    if(NOT EXISTS "${DATALOGGER_CENTRAL_SOURCE_ROOT}/src/network/modbus/ModbusMapParser.h"
+       OR NOT EXISTS "${DATALOGGER_CENTRAL_SOURCE_ROOT}/src/network/rest/RestConfigParser.h")
+        message(FATAL_ERROR "DATALOGGER_CENTRAL_SOURCE_ROOT không phải checkout Central Logger hợp lệ")
+    endif()
+    add_executable(central_interop_test central_interop_test.cpp)
+    target_include_directories(central_interop_test PRIVATE
+        "${CMAKE_SOURCE_DIR}/src" "${DATALOGGER_CENTRAL_SOURCE_ROOT}/src")
+    target_link_libraries(central_interop_test PRIVATE datalogger_network data Qt6::Test)
+    add_test(NAME central_interop_test COMMAND central_interop_test)
+    set_tests_properties(central_interop_test PROPERTIES TIMEOUT 25)
+endif()
+
 add_executable(tt10_test tt10_test.cpp)
 target_include_directories(tt10_test PRIVATE
     ${CMAKE_SOURCE_DIR}/src
@@ -110,18 +126,15 @@ target_link_libraries(trend_axes_test PRIVATE
 )
 add_test(NAME trend_axes_test COMMAND trend_axes_test)
 
-# Integration: Modbus RTU master ↔ pymodbus slave trên cặp serial ảo (socat).
-# Tự QSKIP nếu thiếu socat/python3/pymodbus — không bắt buộc trên mọi máy dev.
-add_executable(integration_modbus_test integration_modbus_test.cpp)
-target_compile_definitions(integration_modbus_test PRIVATE
-    SIMULATOR_SCRIPT_PATH="${CMAKE_SOURCE_DIR}/tools/simulator/modbus_rtu_simulator.py")
-target_link_libraries(integration_modbus_test PRIVATE
-    Qt6::Core
-    Qt6::SerialBus
-    Qt6::SerialPort
-    Qt6::Test
-)
-add_test(NAME integration_modbus_test COMMAND integration_modbus_test)
+# Integration: RTU thật qua pseudo-terminal Linux, slave giả lập nằm trong test.
+# Không phụ thuộc checkout lân cận, socat hoặc pymodbus; lỗi mở PTY làm test fail.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    add_executable(integration_modbus_test integration_modbus_test.cpp)
+    target_link_libraries(integration_modbus_test PRIVATE
+        datalogger_core network Qt6::Core Qt6::SerialBus Qt6::SerialPort Qt6::Test)
+    add_test(NAME integration_modbus_test COMMAND integration_modbus_test)
+    set_tests_properties(integration_modbus_test PROPERTIES TIMEOUT 50)
+endif()
 
 # QTest: DeviceLock state machine (Unbound/Authorized/Unauthorized + tamper detection)
 add_executable(device_lock_test device_lock_test.cpp)

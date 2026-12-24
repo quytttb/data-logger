@@ -110,6 +110,21 @@ void MonitorModel::updateValue(int sensorId, double value, double rawValue,
     emit dataChanged(idx, idx, {});
 }
 
+void MonitorModel::clearSensor(int sensorId) {
+    auto rowIt = m_idToRow.find(sensorId);
+    if (rowIt == m_idToRow.end()) return;
+    int row = rowIt.value();
+    Item &it = m_items[row];
+    it.value    = kNoValue;
+    it.rawValue = kNoValue;
+    it.status.clear();
+    it.isAlarm  = false;
+    it.alarmType.clear();
+    it.diStates.clear();
+    auto idx = index(row, 0);
+    emit dataChanged(idx, idx, {});
+}
+
 void MonitorModel::setSensorStatus(int sensorId, const QString &status) {
     auto rowIt = m_idToRow.find(sensorId);
     if (rowIt == m_idToRow.end()) return;
